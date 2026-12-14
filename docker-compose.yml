@@ -1,0 +1,172 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ticketwave}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ticketwave_local_dev}
+      POSTGRES_DB: postgres
+      TZ: America/Lima
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./gateway/init-multi-db.sql:/docker-entrypoint-initdb.d/init-multi-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ticketwave} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    environment:
+      SERVICE_NAME: auth-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ticketwave}:${POSTGRES_PASSWORD:-ticketwave_local_dev}@postgres:5432/auth_db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-local-jwt-secret-key-for-docker-compose-only-32ch}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-local-internal-token-compose}
+      SESSION_INACTIVITY_MINUTES: ${SESSION_INACTIVITY_MINUTES:-30}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@ticketwave.pe}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-TicketWave2026!}
+      ADMIN_FULL_NAME: ${ADMIN_FULL_NAME:-Administrador TicketWave}
+      ADMIN_DNI: ${ADMIN_DNI:-10000001}
+      ADMIN_PHONE: ${ADMIN_PHONE:-999000001}
+      TZ: America/Lima
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  events-service:
+    build:
+      context: ./services/events-service
+      dockerfile: Dockerfile
+    environment:
+      SERVICE_NAME: events-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ticketwave}:${POSTGRES_PASSWORD:-ticketwave_local_dev}@postgres:5432/events_db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-local-jwt-secret-key-for-docker-compose-only-32ch}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-local-internal-token-compose}
+      AUTH_SERVICE_URL: http://auth-service:8000
+      SESSION_VALIDATION_MODE: remote
+      UPLOAD_DIR: /data/uploads/events
+      TZ: America/Lima
+    volumes:
+      - events_uploads:/data/uploads/events
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  tickets-service:
+    build:
+      context: ./services/tickets-service
+      dockerfile: Dockerfile
+    environment:
+      SERVICE_NAME: tickets-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ticketwave}:${POSTGRES_PASSWORD:-ticketwave_local_dev}@postgres:5432/tickets_db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-local-jwt-secret-key-for-docker-compose-only-32ch}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-local-internal-token-compose}
+      AUTH_SERVICE_URL: http://auth-service:8000
+      EVENTS_SERVICE_URL: http://events-service:8000
+      PAYMENTS_SERVICE_URL: http://payments-analytics-service:8000
+      SESSION_VALIDATION_MODE: remote
+      RESERVATION_TTL_MINUTES: ${RESERVATION_TTL_MINUTES:-15}
+      TZ: America/Lima
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      events-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  payments-analytics-service:
+    build:
+      context: ./services/payments-analytics-service
+      dockerfile: Dockerfile
+    environment:
+      SERVICE_NAME: payments-analytics-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ticketwave}:${POSTGRES_PASSWORD:-ticketwave_local_dev}@postgres:5432/payments_db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-local-jwt-secret-key-for-docker-compose-only-32ch}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-local-internal-token-compose}
+      AUTH_SERVICE_URL: http://auth-service:8000
+      EVENTS_SERVICE_URL: http://events-service:8000
+      TICKETS_SERVICE_URL: http://tickets-service:8000
+      SESSION_VALIDATION_MODE: remote
+      UPLOAD_DIR: /data/uploads/payments
+      TZ: America/Lima
+    volumes:
+      - payments_uploads:/data/uploads/payments
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      events-service:
+        condition: service_healthy
+      tickets-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./services/frontend
+      dockerfile: Dockerfile
+    depends_on:
+      - auth-service
+      - events-service
+      - tickets-service
+      - payments-analytics-service
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  gateway:
+    image: nginx:1.27-alpine
+    ports:
+      - "${GATEWAY_PORT:-8080}:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      events-service:
+        condition: service_healthy
+      tickets-service:
+        condition: service_healthy
+      payments-analytics-service:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  events_uploads:
+  payments_uploads:

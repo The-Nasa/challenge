@@ -3,37 +3,41 @@
 .env.*
 !.env.example
 *.pem
-*.pem.pub
 *.key
 *.ppk
+*.pub
 id_rsa*
 id_ed25519*
 
 # Terraform state & providers
-infra/terraform/.terraform/
-infra/terraform/.terraform.lock.hcl
-infra/terraform/*.tfstate
-infra/terraform/*.tfstate.*
-infra/terraform/terraform.tfvars
-infra/terraform/crash.log
+**/.terraform/
+**/.terraform.lock.hcl
+**/*.tfstate
+**/*.tfstate.*
+**/terraform.tfvars
+**/crash.log
 
 # Python
 __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+**/.venv/
 venv/
 .pytest_cache/
+**/.pytest_cache/
 .coverage
 htmlcov/
 
 # Node / Frontend
 node_modules/
-app/frontend/dist/
+**/node_modules/
+services/frontend/dist/
 npm-debug.log*
 
-# Runtime Data & Backups
-app/data/
+# Runtime Data, Uploads & Backups
+data/
+**/data/
 *.db
 *.sqlite
 *.sqlite3

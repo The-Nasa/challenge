@@ -1,0 +1,176 @@
+version: "2.0"
+suite: TicketWave Multi-Service Acceptance Suite
+target_gateway: "http://localhost:8080"
+business_rules:
+  - id: BR-01
+    name: Cero sobreventa y transición automática a agotado
+    rfs: [RF-09, RF-10, RF-11, RF-15, RF-16]
+    services_involved: [auth-service, events-service, tickets-service]
+    steps:
+      - action: "Admin/Organizador crea evento publicado con zona VIP de total_capacity=2, max_per_order=2, price=120.00"
+        endpoint: "POST /api/events"
+        expect_status: 201
+      - action: "Comprador A crea orden por quantity=2"
+        endpoint: "POST /api/tickets/orders"
+        expect_status: 201
+      - action: "Consultar evento público y verificar available_capacity=0 y status='agotado'"
+        endpoint: "GET /api/events/public/{event_id}"
+        expect_status: 200
+        assert:
+          - "event.status == 'agotado'"
+          - "zone.available_capacity == 0"
+      - action: "Comprador B intenta reservar quantity=1 en la misma zona"
+        endpoint: "POST /api/tickets/orders"
+        expect_status: 409
+
+  - id: BR-02
+    name: QR de un solo uso (anti-reingreso en puerta)
+    rfs: [RF-18, RF-19, RF-21, RF-22, RF-23]
+    services_involved: [auth-service, events-service, tickets-service, payments-analytics-service]
+    steps:
+      - action: "Comprador paga orden con Yape por monto exacto"
+        endpoint: "POST /api/payments"
+        expect_status: 201
+        assert:
+          - "len(tickets) == 2"
+          - "tickets[0].status == 'emitido'"
+      - action: "Descargar PDF del ticket y verificar firma %PDF-"
+        endpoint: "GET /api/tickets/{ticket_id}/pdf"
+        expect_status: 200
+      - action: "Validador realiza primer check-in con qr_code del ticket 1"
+        endpoint: "POST /api/tickets/checkin"
+        expect_status: 200
+        assert:
+          - "response.valid == true"
+          - "response.decision == 'VALIDO'"
+      - action: "Validador intenta segundo check-in con el mismo qr_code"
+        endpoint: "POST /api/tickets/checkin"
+        expect_status: 409
+        assert:
+          - "response.valid == false"
+          - "response.decision == 'RECHAZADO'"
+          - "response.reason_code == 'YA_USADO'"
+          - "response.first_checked_in_at is not null"
+      - action: "Consultar asistencia en vivo del evento"
+        endpoint: "GET /api/tickets/events/{event_id}/attendance"
+        expect_status: 200
+        assert:
+          - "checked_in_tickets == 1"
+
+  - id: BR-03
+    name: Rechazo de tickets reembolsados o inválidos en puerta
+    rfs: [RF-21, RF-26]
+    services_involved: [tickets-service, payments-analytics-service, events-service]
+    steps:
+      - action: "Validador escanea código QR inexistente"
+        endpoint: "POST /api/tickets/checkin"
+        expect_status: 404
+        assert:
+          - "response.reason_code == 'INVALIDO'"
+      - action: "Admin reembolsa pago con motivo válido"
+        endpoint: "POST /api/payments/{payment_id}/refund"
+        expect_status: 200
+      - action: "Validador escanea ticket previamente emitido de la orden reembolsada"
+        endpoint: "POST /api/tickets/checkin"
+        expect_status: 409
+        assert:
+          - "response.valid == false"
+          - "response.decision == 'RECHAZADO'"
+          - "response.reason_code == 'REEMBOLSADO'"
+
+  - id: BR-04
+    name: Expiración y cancelación liberan cupos inmediatamente en events-service
+    rfs: [RF-11, RF-16, RF-17]
+    services_involved: [events-service, tickets-service]
+    steps:
+      - action: "Crear orden pendiente_pago que agota la zona (evento pasa a agotado)"
+        endpoint: "POST /api/tickets/orders"
+        expect_status: 201
+      - action: "Cancelar la orden pendiente_pago"
+        endpoint: "POST /api/tickets/orders/{order_id}/cancel"
+        expect_status: 200
+        assert:
+          - "order.status == 'cancelada'"
+      - action: "Verificar que events-service liberó el aforo y restauró el estado publicado"
+        endpoint: "GET /api/events/public/{event_id}"
+        expect_status: 200
+        assert:
+          - "event.status == 'publicado'"
+          - "zone.available_capacity > 0"
+      - action: "Verificar en unit test que orden con expires_at vencido (>15 min) pasa a expirada y libera cupos vía expire-stale"
+        endpoint: "POST /api/tickets/orders/expire-stale"
+        expect_status: 200
+
+  - id: BR-05
+    name: Integridad financiera en reembolsos, dashboard y reportes
+    rfs: [RF-08, RF-25, RF-26, RF-27, RF-28, RF-29, RF-30, RF-31]
+    services_involved: [auth-service, events-service, tickets-service, payments-analytics-service]
+    steps:
+      - action: "Admin intenta reembolsar sin motivo"
+        endpoint: "POST /api/payments/{payment_id}/refund"
+        expect_status: 422
+      - action: "Admin reembolsa con motivo obligatorio"
+        endpoint: "POST /api/payments/{payment_id}/refund"
+        expect_status: 200
+        assert:
+          - "capacity_released == true"
+      - action: "Consultar KPIs del dashboard y verificar que el reembolso NO suma en net_revenue_total"
+        endpoint: "GET /api/payments/dashboard/kpis"
+        expect_status: 200
+        assert:
+          - "refunds_count >= 1"
+          - "net_revenue_total excluye el pago reembolsado"
+      - action: "Verificar gráfico de 6 meses y exportación Excel (.xlsx) y PDF"
+        endpoint: "GET /api/payments/dashboard/charts"
+        expect_status: 200
+        assert:
+          - "len(monthly_last_6_months) == 6"
+      - action: "Verificar registro de auditoría del reembolso en auth-service"
+        endpoint: "GET /api/auth/audit-logs?action=PAYMENT_REFUNDED"
+        expect_status: 200
+        assert:
+          - "len(logs) >= 1"
+
+  - id: BR-06
+    name: Inmutabilidad de órdenes y protección contra eliminación de eventos con ventas
+    rfs: [RF-12, RF-13, RF-15]
+    services_involved: [events-service, tickets-service]
+    steps:
+      - action: "Organizador/Admin edita el precio de la zona después de haberse vendido entradas"
+        endpoint: "PUT /api/events/{event_id}/zones/{zone_id}"
+        expect_status: 200
+      - action: "Consultar orden previa y verificar que conserva el unit_price y total_amount originales"
+        endpoint: "GET /api/tickets/orders/{order_id}"
+        expect_status: 200
+        assert:
+          - "order.unit_price == original_price"
+      - action: "Intentar eliminar el evento con entradas vendidas"
+        endpoint: "DELETE /api/events/{event_id}"
+        expect_status: 409
+
+  - id: BR-07
+    name: Seguridad RBAC, aislamiento de compradores, bloqueo 5 intentos (423) y revocación en logout
+    rfs: [RF-01, RF-02, RF-03, RF-04, RF-05, RF-06, RF-07]
+    services_involved: [auth-service, events-service, tickets-service, payments-analytics-service]
+    steps:
+      - action: "Validador intenta crear evento"
+        endpoint: "POST /api/events"
+        expect_status: 403
+      - action: "Validador intenta ejecutar reembolso"
+        endpoint: "POST /api/payments/{payment_id}/refund"
+        expect_status: 403
+      - action: "Comprador B intenta consultar orden o PDF de Comprador A"
+        endpoint: "GET /api/tickets/orders/{order_id_of_A}"
+        expect_status: 403
+      - action: "5 logins fallidos consecutivos bloquean la cuenta"
+        endpoint: "POST /api/auth/login"
+        expect_status: 423
+      - action: "Admin desbloquea cuenta y usuario vuelve a iniciar sesión"
+        endpoint: "POST /api/auth/users/{user_id}/unlock"
+        expect_status: 200
+      - action: "Usuario ejecuta logout y luego intenta llamar a events-service o tickets-service con el JWT revocado"
+        endpoint: "POST /api/auth/logout"
+        expect_status: 200
+      - action: "Petición posterior con JWT revocado falla con 401 en todos los microservicios"
+        endpoint: "GET /api/tickets/orders/my"
+        expect_status: 401

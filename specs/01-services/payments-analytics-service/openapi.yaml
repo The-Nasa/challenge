@@ -1,0 +1,540 @@
+openapi: 3.1.0
+info:
+  title: TicketWave — payments-analytics-service
+  version: 2.0.0
+  description: Microservicio de pagos (Yape/Plin/tarjeta/transferencia), vouchers, boletas PDF, cupones, reembolsos, dashboard de 6 meses, reportes Excel/PDF y configuración comercial.
+servers:
+  - url: /
+    description: Gateway / Ingress unificado
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    InternalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service, version, timezone, server_time]
+      properties:
+        status: { type: string }
+        service: { type: string }
+        version: { type: string }
+        timezone: { type: string }
+        server_time: { type: string }
+    ReadyResponse:
+      type: object
+      required: [status, service, database]
+      properties:
+        status: { type: string }
+        service: { type: string }
+        database: { type: string }
+    PaymentCreateRequest:
+      type: object
+      required: [order_id, payment_method, operation_number, amount]
+      properties:
+        order_id: { type: integer }
+        payment_method: { type: string, enum: [yape, plin, tarjeta, transferencia] }
+        operation_number: { type: string, minLength: 3, maxLength: 80 }
+        amount: { type: number, minimum: 0 }
+        coupon_code: { type: [string, "null"] }
+    PaymentOut:
+      type: object
+      required: [id, receipt_number, order_id, order_code, buyer_user_id, event_id, event_title, zone_name, quantity, subtotal_amount, discount_amount, amount, payment_method, operation_number, status, paid_at]
+      properties:
+        id: { type: integer }
+        receipt_number: { type: string }
+        order_id: { type: integer }
+        order_code: { type: string }
+        buyer_user_id: { type: integer }
+        buyer_name: { type: string }
+        buyer_email: { type: string }
+        event_id: { type: integer }
+        organizer_id: { type: integer }
+        event_title: { type: string }
+        zone_name: { type: string }
+        quantity: { type: integer }
+        subtotal_amount: { type: number }
+        coupon_code: { type: [string, "null"] }
+        discount_amount: { type: number }
+        amount: { type: number }
+        payment_method: { type: string, enum: [yape, plin, tarjeta, transferencia] }
+        operation_number: { type: string }
+        voucher_url: { type: [string, "null"] }
+        status: { type: string, enum: [confirmado, reembolsado] }
+        paid_at: { type: string, format: date-time }
+    RefundRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 5, maxLength: 500 }
+    CouponCreateRequest:
+      type: object
+      required: [code, discount_type, discount_value, valid_from, valid_until, max_uses]
+      properties:
+        code: { type: string, minLength: 3, maxLength: 40 }
+        discount_type: { type: string, enum: [percentage, fixed] }
+        discount_value: { type: number, exclusiveMinimum: 0 }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        max_uses: { type: integer, minimum: 1 }
+        event_id: { type: [integer, "null"] }
+        is_active: { type: boolean, default: true }
+    CouponUpdateRequest:
+      type: object
+      properties:
+        discount_value: { type: number, exclusiveMinimum: 0 }
+        valid_until: { type: string, format: date-time }
+        max_uses: { type: integer, minimum: 1 }
+        is_active: { type: boolean }
+    CouponValidateRequest:
+      type: object
+      required: [code, subtotal]
+      properties:
+        code: { type: string }
+        event_id: { type: [integer, "null"] }
+        subtotal: { type: number, minimum: 0 }
+    CouponOut:
+      type: object
+      required: [id, code, discount_type, discount_value, valid_from, valid_until, max_uses, current_uses, is_active]
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        discount_type: { type: string, enum: [percentage, fixed] }
+        discount_value: { type: number }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        max_uses: { type: integer }
+        current_uses: { type: integer }
+        event_id: { type: [integer, "null"] }
+        is_active: { type: boolean }
+    PlatformSettingsUpdate:
+      type: object
+      required: [business_name]
+      properties:
+        business_name: { type: string, minLength: 2, maxLength: 160 }
+        ruc: { type: [string, "null"], pattern: "^\\d{11}$" }
+        phone: { type: [string, "null"] }
+        address: { type: [string, "null"] }
+        support_email: { type: [string, "null"], format: email }
+    PlatformSettingsOut:
+      type: object
+      required: [business_name]
+      properties:
+        business_name: { type: string }
+        ruc: { type: [string, "null"] }
+        logo_url: { type: [string, "null"] }
+        phone: { type: [string, "null"] }
+        address: { type: [string, "null"] }
+        support_email: { type: [string, "null"] }
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /readyz:
+    get:
+      summary: Readiness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a payments_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/payments/healthz:
+    get:
+      summary: Liveness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /api/payments/readyz:
+    get:
+      summary: Readiness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a payments_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/payments:
+    post:
+      summary: Registrar y confirmar pago exacto de una orden (activa emisión QR, RF-23)
+      tags: [Pagos]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentCreateRequest" }
+      responses:
+        "201":
+          description: Pago confirmado y tickets QR emitidos
+        "400":
+          description: Monto no coincide con el total exacto o cupón inválido
+        "403":
+          description: Sin permiso sobre la orden
+        "409":
+          description: Orden expirada, ya pagada o cupón agotado
+    get:
+      summary: Listar pagos según rol (RF-23)
+      tags: [Pagos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string, enum: [confirmado, reembolsado] }
+        - name: payment_method
+          in: query
+          schema: { type: string, enum: [yape, plin, tarjeta, transferencia] }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Lista de pagos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PaymentOut" }
+  /api/payments/{payment_id}:
+    get:
+      summary: Detalle de un pago
+      tags: [Pagos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: payment_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detalle de pago
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentOut" }
+        "403":
+          description: Acceso denegado
+        "404":
+          description: Pago no encontrado
+  /api/payments/{payment_id}/voucher:
+    post:
+      summary: Adjuntar imagen de comprobante PNG/JPEG/WEBP (RF-24)
+      tags: [Pagos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: payment_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Comprobante guardado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentOut" }
+        "400":
+          description: Imagen inválida (magic bytes o > 5MB)
+  /api/payments/media/{filename}:
+    get:
+      summary: Servir imagen de comprobante o logo comercial
+      tags: [Medios]
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Archivo de imagen
+        "404":
+          description: Archivo no encontrado
+  /api/payments/{payment_id}/receipt/pdf:
+    get:
+      summary: Descargar boleta/comprobante de compra en PDF (RF-25)
+      tags: [Pagos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: payment_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Documento PDF de la boleta
+        "403":
+          description: Sin permiso
+        "404":
+          description: Pago no encontrado
+  /api/payments/{payment_id}/refund:
+    post:
+      summary: Reembolsar pago con motivo obligatorio, invalidar QR y liberar aforo (solo admin, RF-26)
+      tags: [Reembolsos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: payment_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefundRequest" }
+      responses:
+        "200":
+          description: Reembolso ejecutado, tickets invalidados y aforo actualizado
+        "403":
+          description: Requiere rol admin
+        "409":
+          description: Pago ya reembolsado
+        "422":
+          description: Motivo de reembolso obligatorio
+  /api/payments/coupons:
+    get:
+      summary: Listar cupones promocionales (admin, organizador — RF-27)
+      tags: [Cupones]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Lista de cupones
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CouponOut" }
+    post:
+      summary: Crear cupón de descuento (admin, organizador — RF-27)
+      tags: [Cupones]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CouponCreateRequest" }
+      responses:
+        "201":
+          description: Cupón creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CouponOut" }
+        "409":
+          description: Código de cupón ya existe
+  /api/payments/coupons/{coupon_id}:
+    patch:
+      summary: Editar o activar/desactivar cupón (admin, organizador — RF-27)
+      tags: [Cupones]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: coupon_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CouponUpdateRequest" }
+      responses:
+        "200":
+          description: Cupón actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CouponOut" }
+  /api/payments/coupons/validate:
+    post:
+      summary: Validar cupón promocional antes de pagar (RF-27)
+      tags: [Cupones]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CouponValidateRequest" }
+      responses:
+        "200":
+          description: Resultado de validación y descuento calculado
+  /api/payments/dashboard/kpis:
+    get:
+      summary: KPIs ejecutivos excluyendo reembolsos de ingresos netos (RF-28)
+      tags: [Dashboard]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: KPIs financieros y de ocupación
+        "403":
+          description: Requiere rol admin u organizador
+  /api/payments/dashboard/charts:
+    get:
+      summary: Gráficos de los últimos 6 meses y comparativas por evento y método (RF-29)
+      tags: [Dashboard]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Series de 6 meses y comparativas
+        "403":
+          description: Requiere rol admin u organizador
+  /api/payments/reports/sales:
+    get:
+      summary: Vista previa de reportes filtrables de ventas, asistentes o reembolsos (RF-30)
+      tags: [Reportes]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: report_type
+          in: query
+          schema: { type: string, enum: [sales, attendance, refunds], default: sales }
+        - name: event_id
+          in: query
+          schema: { type: integer }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: payment_method
+          in: query
+          schema: { type: string, enum: [yape, plin, tarjeta, transferencia] }
+      responses:
+        "200":
+          description: Datos filtrados del reporte
+  /api/payments/reports/export/excel:
+    get:
+      summary: Exportar reporte filtrado en Excel (.xlsx) (RF-30)
+      tags: [Reportes]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: report_type
+          in: query
+          schema: { type: string, enum: [sales, attendance, refunds], default: sales }
+        - name: event_id
+          in: query
+          schema: { type: integer }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: payment_method
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Archivo Excel (.xlsx)
+  /api/payments/reports/export/pdf:
+    get:
+      summary: Exportar reporte filtrado en PDF (RF-30)
+      tags: [Reportes]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: report_type
+          in: query
+          schema: { type: string, enum: [sales, attendance, refunds], default: sales }
+        - name: event_id
+          in: query
+          schema: { type: integer }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: payment_method
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Archivo PDF
+  /api/payments/settings:
+    get:
+      summary: Obtener datos comerciales de la productora/plataforma (RF-31)
+      tags: [Configuración]
+      responses:
+        "200":
+          description: Configuración comercial actual
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformSettingsOut" }
+    put:
+      summary: Actualizar datos comerciales de la productora (solo admin — RF-31)
+      tags: [Configuración]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlatformSettingsUpdate" }
+      responses:
+        "200":
+          description: Configuración actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformSettingsOut" }
+        "403":
+          description: Requiere rol admin
+  /api/payments/settings/logo:
+    post:
+      summary: Subir logo comercial PNG/JPEG/WEBP (solo admin — RF-31)
+      tags: [Configuración]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Logo actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformSettingsOut" }
+        "400":
+          description: Imagen inválida
+        "403":
+          description: Requiere rol admin
+  /api/payments/internal/coupons/preview:
+    post:
+      summary: Validación interna de cupón al crear una orden en tickets-service
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CouponValidateRequest" }
+      responses:
+        "200":
+          description: Descuento calculado sin consumir uso
+  /api/payments/internal/settings:
+    get:
+      summary: Lectura interna de configuración comercial para generación de PDFs en tickets-service
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      responses:
+        "200":
+          description: Datos comerciales para PDFs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformSettingsOut" }

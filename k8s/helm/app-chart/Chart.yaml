@@ -1,0 +1,6 @@
+apiVersion: v2
+name: ticketwave
+description: TicketWave v2 Cloud-Native Microservices Helm Chart (4 FastAPI microservices + React SPA + PostgreSQL 16 + NGINX Ingress)
+type: application
+version: 2.0.0
+appVersion: "2.0.0"

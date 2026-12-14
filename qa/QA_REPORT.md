@@ -1,151 +1,95 @@
-# Reporte de Aseguramiento de Calidad (QA Report — Gate 2)
+# Reporte de QA y Harness Engineering — TicketWave v2 (Gate 2)
 
-- **Proyecto:** Sistema de Gestión de Pensión de Comidas
-- **Fase:** Fase 3 — QA Automatizado y Verificación en Contenedor Docker (Gate 2)
-- **Fecha de ejecución:** 13/12/2026 (hora `America/Lima`)
-- **Veredicto Gate 2:** **APROBADO (100% EN VERDE)** — Habilitado para Fase 4 (Despliegue en AWS EC2)
-
----
-
-## 1. Resumen Ejecutivo
-
-| Validación | Resultado | Detalle |
-|---|---|---|
-| Suite automatizada `pytest` (`app/backend/tests/`) | **25 PASSED / 0 FAILED / 0 SKIPPED** | Ejecución completa en 46.15s con SQLite aislado por test |
-| Reglas de Negocio Clave (6/6) | **6 / 6 VERIFICADAS** | 100% cobertura incluyendo casos borde y precisión `Decimal(10, 2)` |
-| Requerimientos Funcionales (`RF-01`..`RF-51`) | **51 / 51 VERIFICADOS** | Todos los 10 módulos probados extremo a extremo |
-| Seguridad & RNFs | **VERIFICADO** | bcrypt `$2b$`, lockout `423`, inactividad 30 min, RBAC `403`, anti-SQLi, magic-bytes upload, anti path-traversal |
-| Build real Docker (`docker build -t pension-qa:test app/`) | **EXIT CODE 0** | Multi-stage Node 20 (Vite `✓ 2201 modules`) + Python 3.12-slim |
-| Smoke & E2E en Contenedor Docker Vivo (`127.0.0.1:18000`) | **100% PASSED** | `/health` `200 OK` (41.7 ms), SPA `/` `200 OK` (93.1 ms), flujo E2E completo |
-| Defectos de aplicación abiertos | **0** | Ningún bug detectado en `app/backend/` ni `app/frontend/` |
+- **Rama:** `feat/v2-microservices-eks`
+- **Fecha de ejecución:** `14/12/2026 15:39 (America/Lima)`
+- **Motor Docker:** `29.1.2` (`docker compose up -d --build` → 7/7 contenedores activos y saludables; limpieza verificada con `docker compose down -v`)
+- **Comando maestro ejecutado:** `.venv\Scripts\python.exe harness\run_harness.py --mode full --json-out qa/harness_result.json`
+- **Resultado global Gate 2:** **`PASS` (código de salida `0`, 8/8 compuertas en verde, 0 iteraciones de auto-reparación requeridas)**
+- **Evidencia JSON estructurada:** `qa/harness_result.json`
 
 ---
 
-## 2. Evidencia de Suite Automatizada (`pytest`)
+## 1. Resumen Ejecutivo del Harness Determinista (`mode=full`)
 
-### Comando ejecutado
-```powershell
-& "app\backend\.venv\Scripts\pytest.exe" "app\backend\tests" -v
-```
-
-### Salida real
-```text
-============================= test session starts =============================
-platform win32 -- Python 3.12.3, pytest-8.4.2, pluggy-1.7.0
-collecting ... collected 25 items
-
-app\backend\tests\test_auth_security.py::test_login_valid_admin_and_bcrypt_hash PASSED [  4%]
-app\backend\tests\test_auth_security.py::test_login_failure_and_5_attempts_lockout_423 PASSED [  8%]
-app\backend\tests\test_auth_security.py::test_logout_revokes_session_token PASSED [ 12%]
-app\backend\tests\test_auth_security.py::test_session_30_min_inactivity_expiration_and_sliding_renewal PASSED [ 16%]
-app\backend\tests\test_auth_security.py::test_forgot_and_reset_password_flow PASSED [ 20%]
-app\backend\tests\test_auth_security.py::test_rbac_operator_allowed_and_forbidden_routes PASSED [ 24%]
-app\backend\tests\test_auth_security.py::test_admin_crud_users_and_deactivation_revokes_session PASSED [ 28%]
-app\backend\tests\test_auth_security.py::test_private_endpoints_require_auth PASSED [ 32%]
-app\backend\tests\test_auth_security.py::test_sql_injection_protection PASSED [ 36%]
-app\backend\tests\test_auth_security.py::test_invalid_upload_rejected_and_backup_path_traversal_blocked PASSED [ 40%]
-app\backend\tests\test_business_rules_subscriptions_payments.py::test_unit_service_day_calculations_and_decimal_precision PASSED [ 44%]
-app\backend\tests\test_business_rules_subscriptions_payments.py::test_rule1_end_date_auto_expiry_and_por_vencer_transitions PASSED [ 48%]
-app\backend\tests\test_business_rules_subscriptions_payments.py::test_rule6_suspension_extends_end_date_and_rf21_no_duplicate_live_subscription PASSED [ 52%]
-app\backend\tests\test_business_rules_subscriptions_payments.py::test_rules_3_and_4_partial_payments_auto_activate_and_void_with_audit PASSED [ 56%]
-app\backend\tests\test_business_rules_subscriptions_payments.py::test_rule5_overpayment_advance_payment_and_renewal_credit_application PASSED [ 60%]
-app\backend\tests\test_business_rules_subscriptions_payments.py::test_mid_period_plan_change_upgrade_and_downgrade PASSED [ 64%]
-app\backend\tests\test_business_rules_subscriptions_payments.py::test_voucher_upload_pdf_receipt_and_morosos_sorting PASSED [ 68%]
-app\backend\tests\test_clients_plans.py::test_create_client_full_fields_and_validations PASSED [ 72%]
-app\backend\tests\test_clients_plans.py::test_edit_soft_delete_and_client_detail_ficha PASSED [ 76%]
-app\backend\tests\test_clients_plans.py::test_search_and_filter_clients_by_status PASSED [ 80%]
-app\backend\tests\test_clients_plans.py::test_plans_creation_service_days_price_edit_and_deactivation PASSED [ 84%]
-app\backend\tests\test_menus_deliveries_reports_admin.py::test_menus_daily_weekly_copy_and_public_share PASSED [ 88%]
-app\backend\tests\test_menus_deliveries_reports_admin.py::test_rule2_daily_deliveries_eligibility_void_removal_and_saturday PASSED [ 92%]
-app\backend\tests\test_menus_deliveries_reports_admin.py::test_deliveries_status_transitions_rf38_policies_reorder_and_history PASSED [ 96%]
-app\backend\tests\test_menus_deliveries_reports_admin.py::test_notifications_dashboard_reports_exports_business_audit_backups_and_health PASSED [100%]
-
-======================= 25 passed, 2 warnings in 46.15s =======================
-```
-
-> **Nota de ejecución:** En la primera corrida inicial de QA se detectó únicamente una aserción de test en `test_auth_security.py` que comparaba una fecha naive de SQLite contra un `datetime` UTC-aware; tras envolverla con `ensure_utc(...)`, la suite completa corrió 25/25 en verde sin ningún fallo en el código de aplicación.
+| Compuerta (`run_harness.py`) | Estado | Evidencia Real |
+| :--- | :---: | :--- |
+| `preflight` | **PASS** | 0 archivos base faltantes (`funcionalidades.md`, `AGENTS.md`, `services/_template/*`) |
+| `secrets` | **PASS** | `0` hallazgos de secretos/credenciales hardcodeados en todo el repositorio |
+| `rf_traceability` | **PASS** | `31/31` Requisitos Funcionales (`RF-01`..`RF-31`) trazados en `DOMAINS_AND_BOUNDARIES.md` y `TEST_PLAN.md` |
+| `openapi` (`--compare-code`) | **PASS** | 100% conformidad contrato OpenAPI 3.1 ↔ FastAPI real: `87` operaciones totales (`auth=19`, `events=23`, `tickets=20`, `payments=25`) |
+| `tasks` | **PASS** | Checklists `specs/03-tasks/*.tasks.md` auditados sin errores estructurales |
+| `boundaries` | **PASS** | 4/4 microservicios aislados: 0 imports cruzados, 0 referencias a BD ajena, `USER` no-root en todos los `Dockerfile` |
+| `unit_tests` | **PASS** | **97/97 pruebas unitarias `pytest` aprobadas** (4/4 microservicios) |
+| `e2e` (`harness/e2e_smoke.py`) | **PASS** | **10/10 bloques E2E aprobados** sobre stack real Docker Compose (y re-ejecución idempotente `10/10 PASS` sobre BD no vacía) |
 
 ---
 
-## 3. Verificación de las 6 Reglas de Negocio Clave
+## 2. Pruebas Unitarias por Microservicio (`pytest`)
 
-| # | Regla de Negocio | Pruebas que la verifican | Estado |
-|---|---|---|---|
-| **1** | Auto-vencimiento de suscripción (`today > end_date` → `vencida`) y transición a `por_vencer` en 0..3 días | `test_rule1_end_date_auto_expiry_and_por_vencer_transitions` | **PASS** |
-| **2** | Cliente suspendido, moroso, vencido o inactivo excluido de `GET /api/v1/deliveries/daily` (incl. retiro al anular pago y exclusión de sábado en plan L-V) | `test_rule2_daily_deliveries_eligibility_void_removal_and_saturday` | **PASS** |
-| **3** | `pending_balance = agreed_price - sum(applied_amount de pagos no anulados)` con `Decimal(10,2)`, pagos parciales y activación automática (`RF-25`) | `test_unit_service_day_calculations_and_decimal_precision`, `test_rules_3_and_4_partial_payments_auto_activate_and_void_with_audit` | **PASS** |
-| **4** | Pago anulado exige `void_reason`, guarda `voided_by`/`voided_at` + auditoría, se excluye de ingresos/saldos y revierte suscripción a `pendiente_pago` (sello `ANULADO` en PDF) | `test_rules_3_and_4_partial_payments_auto_activate_and_void_with_audit` | **PASS** |
-| **5** | Sobrepago y pago adelantado acreditan excedente en `client.credit_balance`; renovación (`RF-19`, `RF-29`) aplica saldo a favor automáticamente | `test_rule5_overpayment_advance_payment_and_renewal_credit_application` | **PASS** |
-| **6** | Suspensión temporal (`RF-18`) cuenta solo días de servicio (saltando fin de semana) y extiende `end_date` exactamente por esos días hábiles | `test_unit_service_day_calculations_and_decimal_precision`, `test_rule6_suspension_extends_end_date_and_rf21_no_duplicate_live_subscription` | **PASS** |
-
----
-
-## 4. Matriz de Trazabilidad Completa (`RF-01`..`RF-51` y RNFs)
-
-| Rango / Área | Cobertura verificada | Archivo de prueba | Estado |
-|---|---|---|---|
-| `RF-01`..`RF-06` (Auth, Sesión 30m, Reset, RBAC, CRUD Usuarios, Lockout 5x `423`) | TC-AUTH-01 a TC-AUTH-08 | `app/backend/tests/test_auth_security.py` | **PASS** |
-| `RF-07`..`RF-11` (Clientes, edición, soft-delete, búsqueda/filtros, ficha, validación DNI 8 / cel 9 / unicidad) | TC-CLI-01 a TC-CLI-05 | `app/backend/tests/test_clients_plans.py` | **PASS** |
-| `RF-12`..`RF-15` (Planes semanal/quincenal/mensual, L-V/L-S, precio snapshot `RF-14`, activar/desactivar `RF-15`) | TC-PLN-01 a TC-PLN-03 | `app/backend/tests/test_clients_plans.py` | **PASS** |
-| `RF-16`..`RF-21` (Suscripciones, `end_date`, 6 estados, suspensión, renovación 1 clic, cambio de plan con prorrateo upgrade/downgrade, sin duplicados `409`) | TC-SUB-01 a TC-SUB-09 | `app/backend/tests/test_business_rules_subscriptions_payments.py` | **PASS** |
-| `RF-22`..`RF-29` (Pagos, parciales, voucher PNG/JPEG, activación automática, anulación, recibo PDF, morosos ordenados por atraso, sobrepago y saldo a favor) | TC-PAY-01 a TC-PAY-08 | `app/backend/tests/test_business_rules_subscriptions_payments.py` | **PASS** |
-| `RF-30`..`RF-33` (Menú diario, semana 7 días, copiar semana anterior, vista pública sin auth + `wa.me`) | TC-MNU-01 a TC-MNU-04 | `app/backend/tests/test_menus_deliveries_reports_admin.py` | **PASS** |
-| `RF-34`..`RF-39` (Lista diaria, estados `entregada`/`no_entregada`/`reprogramada`, ruta/zona, `delivered_at`, política `reponer`/`descontar` idempotente, historial) | TC-DEL-01 a TC-DEL-09 | `app/backend/tests/test_menus_deliveries_reports_admin.py` | **PASS** |
-| `RF-40`..`RF-42` (Notificaciones `por_vencer`/`vencida`, links `wa.me/51...` cobranza y renovación) | TC-NOT-01, TC-NOT-02 | `app/backend/tests/test_menus_deliveries_reports_admin.py` | **PASS** |
-| `RF-43`..`RF-48` (Dashboard 5 KPIs + 6 meses, reportes pagos/deudas/entregas en JSON, `.xlsx` validado con `openpyxl` y `.pdf` `%PDF`) | TC-RPT-01 a TC-RPT-04 | `app/backend/tests/test_menus_deliveries_reports_admin.py` | **PASS** |
-| `RF-49`..`RF-51` (Datos negocio + logo en recibo PDF, auditoría `audit_logs`, backup SQLite manual + descarga) | TC-CFG-01 a TC-CFG-03 | `app/backend/tests/test_menus_deliveries_reports_admin.py` | **PASS** |
-| **Seguridad** (bcrypt `$2b$`, SQLi parametrizado, endpoints privados `401`, uploads inválidos/MIME spoof `400`, path traversal backup `400`/`404`) | TC-SEC-01 a TC-SEC-03 | `app/backend/tests/test_auth_security.py` | **PASS** |
-| **RNFs** (`/health` `200 OK`, latencias `< 3s`, idioma español + `S/` + `dd/mm/yyyy` + `America/Lima`, SPA responsive con `<meta name="viewport">`) | TC-NFR-01 a TC-NFR-04 | `qa/docker_smoke_test.py` + `app/frontend/index.html` | **PASS** |
+| Microservicio | Base de Datos Propia | Operaciones OpenAPI | Resultado `pytest` | Estado |
+| :--- | :--- | :---: | :--- | :---: |
+| `auth-service` | `auth_db` | 19 | `34 passed, 2 warnings in 3.99s` | **PASS** |
+| `events-service` | `events_db` | 23 | `22 passed, 2 warnings in 2.66s` | **PASS** |
+| `tickets-service` | `tickets_db` | 20 | `24 passed, 2 warnings in 3.89s` | **PASS** |
+| `payments-analytics-service` | `payments_db` | 25 | `17 passed, 2 warnings in 3.07s` | **PASS** |
+| **Total Backend** | **4 BDs aisladas** | **87** | **97 passed (0 failed)** | **PASS** |
 
 ---
 
-## 5. Evidencia de Build y Smoke/E2E en Contenedor Docker Real
+## 3. Salud del Stack Multi-Contenedor (`docker compose ps`)
 
-### 5.1 Docker Build
-- **Daemon Docker verificado:** `29.1.2`
-- **Comando:** `docker build -t pension-qa:test app/`
-- **Resultado:** `Exit code 0` (duración: `3m2s`)
-- **Build Frontend dentro de Docker (Stage 1):**
-  - `vite v5.4.21 building for production...`
-  - `✓ 2201 modules transformed.`
-  - `dist/index.html 0.82 kB`, `dist/assets/index-*.css 43.34 kB`, `dist/assets/*.js` compilados sin errores en `12.94s`.
-- **Stage 2:** Python 3.12-slim con dependencias instaladas y `/app/static` copiado desde `frontend-builder`.
+Todos los servicios levantaron sobre PostgreSQL 16 Alpine multi-BD (`auth_db`, `events_db`, `tickets_db`, `payments_db`) y Gateway Nginx unificado (`http://127.0.0.1:8080`):
 
-### 5.2 Smoke & E2E contra Contenedor en Ejecución (`127.0.0.1:18000`)
-- **Comando:** `& "app\backend\.venv\Scripts\python.exe" "qa\docker_smoke_test.py"`
-- **Salida real:**
-```text
-[1/4] Starting container pension-qa-smoke from pension-qa:test on port 18000...
-[2/4] Waiting for GET /health -> 200 OK...
-  OK /health (41.7 ms): {"status": "ok", "database": "connected", "timezone": "America/Lima", "server_time": "13/12/2026 11:39:55", "version": "1.0.0"}
-[3/4] Verifying Frontend SPA (/, /menu-hoy) and Public API...
-  OK GET / (93.1 ms, 821 bytes HTML)
-  OK GET /menu-hoy (200 HTML)
-  OK GET /api/v1/public/menu/today (200 JSON, no auth)
-[4/4] Running live HTTP E2E flow...
-  OK POST /api/v1/auth/login (200)
-  OK POST /api/v1/plans -> id=1, days=20
-  OK POST /api/v1/clients -> id=1
-  OK POST /api/v1/subscriptions -> id=1, end_date=2027-01-01
-  OK POST /api/v1/payments -> receipt=REC-000001, status=activa
-  OK GET /api/v1/payments/1/receipt -> PDF (5596 bytes)
-  OK GET /api/v1/deliveries/daily?date=2026-12-09 (22.7 ms) -> 1 eligible
-  OK GET /api/v1/dashboard (26.6 ms) -> monthly_income=240.0, active=1
-  OK GET /api/v1/reports/payments?export=xlsx -> XLSX (5463 bytes)
-  OK POST /api/v1/backups/run -> pension_backup_20261213_113956.db (217088 bytes)
-
-DOCKER SMOKE & E2E TEST: 100% PASSED
-Cleaning up container pension-qa-smoke...
-```
-- **Limpieza verificada:** `docker ps -a --filter "name=pension-qa-smoke"` retornó vacío (contenedor temporal eliminado).
+| Contenedor | Servicio | Imagen | Puerto | Estado Healthcheck |
+| :--- | :--- | :--- | :--- | :--- |
+| `challenge-postgres-1` | `postgres` | `postgres:16-alpine` | `5432/tcp` | `Up (healthy)` |
+| `challenge-auth-service-1` | `auth-service` | `challenge-auth-service` | `8000/tcp` | `Up (healthy)` |
+| `challenge-events-service-1` | `events-service` | `challenge-events-service` | `8000/tcp` | `Up (healthy)` |
+| `challenge-tickets-service-1` | `tickets-service` | `challenge-tickets-service` | `8000/tcp` | `Up (healthy)` |
+| `challenge-payments-analytics-service-1` | `payments-analytics-service` | `challenge-payments-analytics-service` | `8000/tcp` | `Up (healthy)` |
+| `challenge-frontend-1` | `frontend` | `challenge-frontend` | `80/tcp` | `Up (healthy)` |
+| `challenge-gateway-1` | `gateway` | `nginx:1.27-alpine` | `0.0.0.0:8080->80/tcp` | `Up` (proxy unificado + bloqueo `/internal/*`) |
 
 ---
 
-## 6. Conclusión Gate 2
+## 4. Rendimiento y Cumplimiento de SLO (`RNF-03` < 2000 ms)
 
-Todas las condiciones de **Gate 2** han sido verificadas con evidencia real y reproducible:
-1. `25 passed, 0 failed, 0 skipped` en `app/backend/tests/`.
-2. `docker build -t pension-qa:test app/` exitoso (`exit code 0`).
-3. Contenedor Docker verificado en vivo (`/health` `200 OK` en `41.7 ms`, SPA `/` `200 OK` en `93.1 ms`, flujo E2E completo aprobado).
+| Endpoint verificado vía Gateway | Corrida 1 (Harness `mode=full`) | Corrida 2 (Idempotencia BD no vacía) | SLO (`RNF-03`) | Estado |
+| :--- | :---: | :---: | :---: | :---: |
+| `GET /` (Frontend SPA) | `13.63 ms` | `11.48 ms` | `< 2000 ms` | **PASS** |
+| `GET /api/events/public` (Catálogo público sin login) | `16.25 ms` | `68.23 ms` | `< 2000 ms` | **PASS** |
+| `POST /api/tickets/checkin` (Check-in QR en puerta) | `86.84 ms` | `329.34 ms` | `< 2000 ms` | **PASS** |
 
-**Estado final:** **GATE 2 APROBADO — LISTO PARA DESPLIEGUE EN AWS EC2.**
+---
+
+## 5. Verificación de las 7 Reglas de Negocio Clave (`BR-01` .. `BR-07`)
+
+| Regla | Descripción | Evidencia E2E Multi-Servicio (`harness/e2e_smoke.py`) | Estado |
+| :--- | :--- | :--- | :---: |
+| **BR-01** | Cero sobreventa y transición automática a `agotado` | Comprador A reserva 2/2 en Zona A → disponible `0`; Comprador B intenta 1 en Zona A → `409 Conflict`; Comprador B reserva 3/3 en Zona B → evento cambia automáticamente a `agotado`. | **PASS** |
+| **BR-02** | QR de un solo uso (anti-reingreso) y asistencia en vivo | Primer check-in del `validador` → `200 OK` (`VALIDO`, `usado`, `86.84 ms`); segundo escaneo del mismo QR → `409 Conflict` (`RECHAZADO`, `YA_USADO`) con hora exacta (`14/12/2026 15:39:02`); panel `/attendance` muestra `1/4` exactos. | **PASS** |
+| **BR-03** | Rechazo de tickets inválidos y reembolsados en puerta | QR inexistente → `404` (`INVALIDO`); tras reembolsar orden de Zona B, el escaneo del QR emitido previamente retorna `409 Conflict` (`RECHAZADO`, `REEMBOLSADO`). | **PASS** |
+| **BR-04** | Expiración y cancelación liberan cupos y restauran `publicado` | Comprador B cancela orden `pendiente_pago` en Zona B → orden `cancelada`, Zona B vuelve a `3/3` en `events-service` y el evento se restaura de `agotado` a `publicado` (expiración >15 min verificada además en unit tests de `tickets-service`). | **PASS** |
+| **BR-05** | Integridad financiera de reembolsos, dashboard, reportes y auditoría | Reembolso sin motivo → `422`; reembolso con motivo obligatorio → `200`, `capacity_released=true`, orden `reembolsada`, 2 tickets `reembolsado`, Zona B restaurada a `3/3`, `net_revenue_total` descontó exactamente `S/ 80.00`, `refunds_count +1`, `tickets_sold -2`, serie 6 meses (`len=6`), `.xlsx` (`PK`) y `.pdf` (`%PDF-`) válidos, auditoría `PAYMENT_REFUNDED` registrada en `auth-service`. | **PASS** |
+| **BR-06** | Inmutabilidad de precios y protección contra borrado de eventos | Organizador actualiza precio de Zona A de `S/ 100.00` a `S/ 150.00` → orden pagada previa conserva `unit_price=100.00` y `total_amount=200.00`; `DELETE /api/events/{id}` con entradas vendidas retorna `409 Conflict`. | **PASS** |
+| **BR-07** | Seguridad RBAC, aislamiento de compradores, bloqueo `423` y revocación remota | 4 intentos fallidos (`401`) + 5to intento (`423 Locked`), login bloqueado incluso con clave correcta (`423`), desbloqueo admin (`200`) restaura acceso; `validador`/`comprador` bloqueados (`403`) en rutas restringidas; Comprador B bloqueado (`403`) sobre orden/ticket/PDF/pago de Comprador A; `POST /api/auth/logout` revoca JWT y los 4 microservicios devuelven `401`. | **PASS** |
+
+---
+
+## 6. Matriz de Cobertura Funcional (`RF-01` .. `RF-31`) y RNFs (`RNF-01` .. `RNF-06`)
+
+| Dominio | RFs Cubiertos | Verificación Unit + E2E | Estado |
+| :--- | :--- | :--- | :---: |
+| **Identidad y Seguridad (`auth-service`)** | `RF-01`, `RF-02`, `RF-03`, `RF-04`, `RF-05`, `RF-06`, `RF-07`, `RF-08` | 34 unit tests + E2E registro/login/logout revocado cross-service/bloqueo `423`/unlock admin/RBAC/auditoría transversal de los 4 servicios (`auth-service`, `events-service`, `tickets-service`, `payments-analytics-service`). | **PASS** |
+| **Eventos y Aforo (`events-service`)** | `RF-09`, `RF-10`, `RF-11`, `RF-12`, `RF-13`, `RF-14` | 22 unit tests + E2E creación borrador, publicación, catálogo público sin login con `share_path` (0 referencias a WhatsApp), cambio de precio inmutable, bloqueo `409` de borrado, transición automática `publicado ↔ agotado`. | **PASS** |
+| **Órdenes, Tickets QR y Check-In (`tickets-service`)** | `RF-15`, `RF-16`, `RF-17`, `RF-18`, `RF-19`, `RF-20`, `RF-21`, `RF-22` | 24 unit tests + E2E reserva atómica anti-sobreventa, cancelación con liberación inmediata, emisión QR tras pago exacto, descarga PNG (`\x89PNG`) y PDF (`%PDF-`), aislamiento de órdenes/tickets por propietario, check-in único (`VALIDO` / `YA_USADO` / `REEMBOLSADO` / `INVALIDO`) y panel de asistencia en vivo. | **PASS** |
+| **Pagos, Cupones, Dashboard y Reportes (`payments-analytics-service`)** | `RF-23`, `RF-24`, `RF-25`, `RF-26`, `RF-27`, `RF-28`, `RF-29`, `RF-30`, `RF-31` | 17 unit tests + E2E cupón porcentual (`-20%`), rechazo de monto inexacto (`400`), pagos exactos `yape`/`plin`, validación magic bytes en voucher (`400` inválido / `200` PNG válido), boleta PDF (`%PDF-`), reembolso admin, KPIs netos, gráfico 6 meses, exportación real `.xlsx` (`PK`) y `.pdf` (`%PDF-`), configuración comercial persistida. | **PASS** |
+| **Requisitos No Funcionales y Gateway** | `RNF-01`, `RNF-02`, `RNF-03`, `RNF-04`, `RNF-05`, `RNF-06` | `boundaries` + `openapi` PASS; Frontend SPA servido vía Gateway Nginx (`200 OK`, `<div id="root">`, build Vite 0 errores); latencias `< 330 ms` (`< 2000 ms`); `/api/*/internal/*` bloqueados con `403` en Nginx; `/api/<svc>/healthz` y `/readyz` (`database=connected`, `timezone=America/Lima`) `200 OK` en los 4 servicios. | **PASS** |
+
+---
+
+## 7. Reutilización en CI/CD y Gate 3 (Amazon EKS)
+
+- `harness/e2e_smoke.py` acepta `--base-url` y variable de entorno `E2E_BASE_URL` (por defecto `http://127.0.0.1:8080`).
+- Usa identificadores únicos por ejecución (emails, DNIs de 8 dígitos, celulares de 9 dígitos, códigos de cupón y números de operación) y restaura `PlatformSettings` al terminar, demostrado al pasar `10/10` en una **segunda corrida consecutiva** sobre la misma base de datos no vacía (`E2E_SECOND_RUN_EXIT=0`).
+- Limpieza post-ejecución verificada: `docker compose down -v` dejó `0` contenedores y `0` volúmenes temporales pendientes.

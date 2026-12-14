@@ -1,0 +1,84 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+  }
+}
+
+@layer components {
+  .tw-card {
+    @apply bg-white border border-stone-200/90 rounded-2xl shadow-card;
+  }
+
+  .tw-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-2.5 rounded-xl font-semibold text-white bg-coral-600 hover:bg-coral-700 active:scale-[0.99] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-coral-500/40;
+  }
+
+  .tw-btn-dark {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl font-semibold text-white bg-obsidian-900 hover:bg-obsidian-800 active:scale-[0.99] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-obsidian-900/30;
+  }
+
+  .tw-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl font-semibold text-slate-700 bg-white border border-stone-300 hover:bg-stone-50 hover:border-stone-400 active:scale-[0.99] transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-slate-400/30;
+  }
+
+  .tw-btn-danger {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl font-semibold text-white bg-red-600 hover:bg-red-700 active:scale-[0.99] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-red-500/40;
+  }
+
+  .tw-input {
+    @apply w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:border-coral-500 focus:ring-2 focus:ring-coral-500/20 transition-all;
+  }
+
+  .tw-label {
+    @apply block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5;
+  }
+
+  .tabular-price {
+    @apply font-mono tabular-nums tracking-tight;
+  }
+}
+
+/* Signature TicketWave perforated ticket stub divider */
+.ticket-perforation {
+  position: relative;
+}
+
+.ticket-perforation::before,
+.ticket-perforation::after {
+  content: '';
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  background-color: #F8F7F4;
+  border: 1px solid rgba(231, 229, 228, 0.9);
+  border-radius: 9999px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+}
+
+.ticket-perforation::before {
+  left: -12px;
+}
+
+.ticket-perforation::after {
+  right: -12px;
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+
+.animate-pulse-soft {
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}

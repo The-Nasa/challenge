@@ -1,0 +1,176 @@
+# TicketWave v2 Helm Chart Values
+# IMPORTANT: Override `global.imageRegistry`, `global.imageTag`, and all `secrets.*` values
+# at deploy time via `--set` (see infra/up.ps1 and .github/workflows/ci-cd.yml).
+# Never commit real credentials to Git.
+
+global:
+  imageRegistry: "881893826841.dkr.ecr.us-east-2.amazonaws.com"
+  imageTag: "latest"
+  imagePullPolicy: IfNotPresent
+
+timezone: "America/Lima"
+
+config:
+  sessionInactivityMinutes: "30"
+  reservationTtlMinutes: "15"
+  sessionValidationMode: "remote"
+  adminEmail: "admin@ticketwave.pe"
+  adminFullName: "Administrador TicketWave"
+  adminDni: "10000001"
+  adminPhone: "999000001"
+
+secrets:
+  # Safe non-secret placeholders overridden via --set at deploy time
+  postgresUser: "ticketwave"
+  postgresPassword: "change-me-at-deploy"
+  jwtSecretKey: "change-me-at-deploy"
+  internalServiceToken: "change-me-at-deploy"
+  adminPassword: "change-me-at-deploy"
+
+postgres:
+  image: "postgres:16-alpine"
+  port: 5432
+  storageClassName: "gp3"
+  storageSize: "5Gi"
+  resources:
+    requests:
+      cpu: "150m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "768Mi"
+
+microservices:
+  auth-service:
+    repository: "ticketwave/auth-service"
+    dbName: "auth_db"
+    dbUrlSecretKey: "AUTH_DATABASE_URL"
+    replicas: 1
+    port: 8000
+    hpa:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 75
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "192Mi"
+      limits:
+        cpu: "400m"
+        memory: "512Mi"
+    extraConfigEnv:
+      - name: SESSION_INACTIVITY_MINUTES
+        configKey: SESSION_INACTIVITY_MINUTES
+      - name: ADMIN_EMAIL
+        configKey: ADMIN_EMAIL
+      - name: ADMIN_FULL_NAME
+        configKey: ADMIN_FULL_NAME
+      - name: ADMIN_DNI
+        configKey: ADMIN_DNI
+      - name: ADMIN_PHONE
+        configKey: ADMIN_PHONE
+    includeAdminPassword: true
+
+  events-service:
+    repository: "ticketwave/events-service"
+    dbName: "events_db"
+    dbUrlSecretKey: "EVENTS_DATABASE_URL"
+    replicas: 1
+    port: 8000
+    uploadDir: "/data/uploads/events"
+    hpa:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 75
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "192Mi"
+      limits:
+        cpu: "400m"
+        memory: "512Mi"
+    extraConfigEnv:
+      - name: AUTH_SERVICE_URL
+        configKey: AUTH_SERVICE_URL
+      - name: SESSION_VALIDATION_MODE
+        configKey: SESSION_VALIDATION_MODE
+
+  tickets-service:
+    repository: "ticketwave/tickets-service"
+    dbName: "tickets_db"
+    dbUrlSecretKey: "TICKETS_DATABASE_URL"
+    replicas: 1
+    port: 8000
+    hpa:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 75
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "256Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+    extraConfigEnv:
+      - name: AUTH_SERVICE_URL
+        configKey: AUTH_SERVICE_URL
+      - name: EVENTS_SERVICE_URL
+        configKey: EVENTS_SERVICE_URL
+      - name: PAYMENTS_SERVICE_URL
+        configKey: PAYMENTS_SERVICE_URL
+      - name: SESSION_VALIDATION_MODE
+        configKey: SESSION_VALIDATION_MODE
+      - name: RESERVATION_TTL_MINUTES
+        configKey: RESERVATION_TTL_MINUTES
+
+  payments-analytics-service:
+    repository: "ticketwave/payments-analytics-service"
+    dbName: "payments_db"
+    dbUrlSecretKey: "PAYMENTS_DATABASE_URL"
+    replicas: 1
+    port: 8000
+    uploadDir: "/data/uploads/payments"
+    hpa:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 75
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "256Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+    extraConfigEnv:
+      - name: AUTH_SERVICE_URL
+        configKey: AUTH_SERVICE_URL
+      - name: EVENTS_SERVICE_URL
+        configKey: EVENTS_SERVICE_URL
+      - name: TICKETS_SERVICE_URL
+        configKey: TICKETS_SERVICE_URL
+      - name: SESSION_VALIDATION_MODE
+        configKey: SESSION_VALIDATION_MODE
+
+frontend:
+  repository: "ticketwave/frontend"
+  replicas: 1
+  port: 80
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "64Mi"
+    limits:
+      cpu: "200m"
+      memory: "192Mi"
+
+ingress:
+  enabled: true
+  className: "nginx"
+  host: ""
+  proxyBodySize: "10m"
+  proxyReadTimeout: "30"

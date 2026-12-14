@@ -1,0 +1,183 @@
+{{- range $name, $svc := .Values.microservices }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    {{- include "ticketwave.labels" $ | nindent 4 }}
+spec:
+  replicas: {{ $svc.replicas }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+        {{- include "ticketwave.labels" $ | nindent 8 }}
+    spec:
+      initContainers:
+        - name: wait-for-db
+          image: {{ $.Values.postgres.image | quote }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Waiting for PostgreSQL database {{ $svc.dbName }}..."
+              until PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres -p 5432 -U "$POSTGRES_USER" -d "{{ $svc.dbName }}" -c "SELECT 1" >/dev/null 2>&1; do
+                sleep 2
+              done
+              echo "Database {{ $svc.dbName }} is ready."
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ticketwave-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ticketwave-secrets
+                  key: POSTGRES_PASSWORD
+        {{- if $svc.uploadDir }}
+        - name: init-uploads-dir
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - mkdir -p {{ $svc.uploadDir }} && chmod 0777 {{ $svc.uploadDir }}
+          volumeMounts:
+            - name: uploads
+              mountPath: {{ $svc.uploadDir }}
+        {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "ticketwave.image" (list $ $svc.repository) | quote }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: SERVICE_NAME
+              value: {{ $name | quote }}
+            - name: TZ
+              valueFrom:
+                configMapKeyRef:
+                  name: ticketwave-config
+                  key: TZ
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ticketwave-secrets
+                  key: {{ $svc.dbUrlSecretKey }}
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ticketwave-secrets
+                  key: JWT_SECRET_KEY
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: ticketwave-secrets
+                  key: INTERNAL_SERVICE_TOKEN
+            {{- if $svc.includeAdminPassword }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ticketwave-secrets
+                  key: ADMIN_PASSWORD
+            {{- end }}
+            {{- if $svc.uploadDir }}
+            - name: UPLOAD_DIR
+              value: {{ $svc.uploadDir | quote }}
+            {{- end }}
+            {{- range $item := $svc.extraConfigEnv }}
+            - name: {{ $item.name }}
+              valueFrom:
+                configMapKeyRef:
+                  name: ticketwave-config
+                  key: {{ $item.configKey }}
+            {{- end }}
+          {{- if $svc.uploadDir }}
+          volumeMounts:
+            - name: uploads
+              mountPath: {{ $svc.uploadDir }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+      {{- if $svc.uploadDir }}
+      volumes:
+        - name: uploads
+          emptyDir: {}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    {{- include "ticketwave.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ $name }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+{{- if $svc.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    {{- include "ticketwave.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $svc.hpa.minReplicas }}
+  maxReplicas: {{ $svc.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $svc.hpa.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}

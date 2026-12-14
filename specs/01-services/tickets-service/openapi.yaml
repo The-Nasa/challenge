@@ -1,0 +1,468 @@
+openapi: 3.1.0
+info:
+  title: TicketWave — tickets-service
+  version: 2.0.0
+  description: Microservicio de órdenes de compra, reserva temporal (15 min), emisión de tickets PDF/QR y control de acceso en puerta.
+servers:
+  - url: /
+    description: Gateway / Ingress unificado
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    InternalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service, version, timezone, server_time]
+      properties:
+        status: { type: string }
+        service: { type: string }
+        version: { type: string }
+        timezone: { type: string }
+        server_time: { type: string }
+    ReadyResponse:
+      type: object
+      required: [status, service, database]
+      properties:
+        status: { type: string }
+        service: { type: string }
+        database: { type: string }
+    OrderCreateRequest:
+      type: object
+      required: [event_id, zone_id, quantity]
+      properties:
+        event_id: { type: integer }
+        zone_id: { type: integer }
+        quantity: { type: integer, minimum: 1 }
+        attendee_name: { type: [string, "null"] }
+        attendee_dni: { type: [string, "null"], pattern: "^\\d{8}$" }
+        coupon_code: { type: [string, "null"] }
+    TicketOut:
+      type: object
+      required: [id, order_id, event_id, event_title, zone_id, zone_name, attendee_name, unit_price, ticket_code, qr_payload, status, created_at]
+      properties:
+        id: { type: integer }
+        order_id: { type: integer }
+        buyer_user_id: { type: integer }
+        event_id: { type: integer }
+        event_title: { type: string }
+        event_start_at: { type: string, format: date-time }
+        venue: { type: string }
+        zone_id: { type: integer }
+        zone_name: { type: string }
+        attendee_name: { type: string }
+        attendee_dni: { type: [string, "null"] }
+        unit_price: { type: number }
+        ticket_code: { type: string }
+        qr_payload: { type: string }
+        status: { type: string, enum: [emitido, usado, reembolsado, cancelado] }
+        checked_in_at: { type: [string, "null"], format: date-time }
+        checked_in_by_name: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+    OrderOut:
+      type: object
+      required: [id, order_code, buyer_user_id, event_id, event_title, zone_id, zone_name, quantity, unit_price, subtotal_amount, discount_amount, total_amount, status, expires_at, created_at]
+      properties:
+        id: { type: integer }
+        order_code: { type: string }
+        buyer_user_id: { type: integer }
+        buyer_name: { type: string }
+        buyer_email: { type: string }
+        attendee_name: { type: string }
+        attendee_dni: { type: [string, "null"] }
+        event_id: { type: integer }
+        organizer_id: { type: integer }
+        event_title: { type: string }
+        event_start_at: { type: string, format: date-time }
+        venue: { type: string }
+        city: { type: string }
+        zone_id: { type: integer }
+        zone_name: { type: string }
+        quantity: { type: integer }
+        unit_price: { type: number }
+        subtotal_amount: { type: number }
+        coupon_code: { type: [string, "null"] }
+        discount_amount: { type: number }
+        total_amount: { type: number }
+        status: { type: string, enum: [pendiente_pago, pagada, expirada, cancelada, reembolsada] }
+        payment_id: { type: [integer, "null"] }
+        expires_at: { type: string, format: date-time }
+        paid_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        tickets:
+          type: array
+          items: { $ref: "#/components/schemas/TicketOut" }
+    CheckInRequest:
+      type: object
+      required: [qr_code]
+      properties:
+        qr_code: { type: string, minLength: 3 }
+        event_id: { type: [integer, "null"] }
+    CheckInResponse:
+      type: object
+      required: [valid, decision, reason_code, message]
+      properties:
+        valid: { type: boolean }
+        decision: { type: string, enum: [VALIDO, RECHAZADO] }
+        reason_code: { type: string, enum: [INGRESO_REGISTRADO, YA_USADO, REEMBOLSADO, CANCELADO, INVALIDO, OTRO_EVENTO] }
+        message: { type: string }
+        first_checked_in_at: { type: [string, "null"] }
+        checked_in_by_name: { type: [string, "null"] }
+        ticket: { anyOf: [{ $ref: "#/components/schemas/TicketOut" }, { type: "null" }] }
+    ConfirmPaymentInternalRequest:
+      type: object
+      required: [payment_id, paid_amount]
+      properties:
+        payment_id: { type: integer }
+        paid_amount: { type: number }
+        coupon_code: { type: [string, "null"] }
+        discount_amount: { type: [number, "null"] }
+    RefundOrderInternalRequest:
+      type: object
+      required: [reason, refunded_by_user_id]
+      properties:
+        reason: { type: string }
+        refunded_by_user_id: { type: integer }
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /readyz:
+    get:
+      summary: Readiness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a tickets_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/tickets/healthz:
+    get:
+      summary: Liveness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /api/tickets/readyz:
+    get:
+      summary: Readiness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a tickets_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/tickets/orders:
+    post:
+      summary: Crear orden con reserva atómica de aforo por 15 minutos (RF-15, RF-16)
+      tags: [Órdenes]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrderCreateRequest" }
+      responses:
+        "201":
+          description: Orden creada en estado pendiente_pago
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderOut" }
+        "400":
+          description: Excede límite por compra o cupón inválido
+        "403":
+          description: Rol no autorizado para comprar
+        "409":
+          description: Aforo insuficiente o evento no publicado
+    get:
+      summary: Listar órdenes (admin todas, organizador de sus eventos)
+      tags: [Órdenes]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: buyer_user_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Lista de órdenes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrderOut" }
+  /api/tickets/orders/my:
+    get:
+      summary: Mis órdenes de compra y estado actual (RF-20)
+      tags: [Órdenes]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Lista de órdenes propias del usuario autenticado
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrderOut" }
+  /api/tickets/orders/expire-stale:
+    post:
+      summary: Expirar reservas vencidas (>15 min) y liberar cupos en events-service (RF-17)
+      tags: [Órdenes]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Resumen de órdenes expiradas y cupos liberados
+  /api/tickets/orders/{order_id}:
+    get:
+      summary: Obtener detalle de orden (propietario, admin u organizador del evento)
+      tags: [Órdenes]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detalle de orden
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderOut" }
+        "403":
+          description: Acceso denegado a orden ajena
+        "404":
+          description: Orden no encontrada
+  /api/tickets/orders/{order_id}/cancel:
+    post:
+      summary: Cancelar orden pendiente_pago y liberar cupos inmediatamente (RF-17)
+      tags: [Órdenes]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Orden cancelada y cupos liberados
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderOut" }
+        "403":
+          description: Sin permiso sobre la orden
+        "409":
+          description: Solo se pueden cancelar órdenes en estado pendiente_pago
+  /api/tickets/my:
+    get:
+      summary: Listar mis tickets QR individuales (RF-20)
+      tags: [Tickets]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Lista de tickets propios
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TicketOut" }
+  /api/tickets/{ticket_id}:
+    get:
+      summary: Detalle de un ticket individual (propietario, admin u organizador del evento)
+      tags: [Tickets]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detalle de ticket
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketOut" }
+        "403":
+          description: Acceso denegado a ticket ajeno
+        "404":
+          description: Ticket no encontrado
+  /api/tickets/{ticket_id}/qr:
+    get:
+      summary: Imagen PNG del código QR del ticket (RF-19, RF-20)
+      tags: [Tickets]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Imagen PNG del QR
+        "403":
+          description: Acceso denegado
+        "404":
+          description: Ticket no encontrado
+  /api/tickets/{ticket_id}/pdf:
+    get:
+      summary: Descarga PDF del ticket individual con QR escaneable (RF-19)
+      tags: [Tickets]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Documento PDF del ticket
+        "403":
+          description: Acceso denegado
+        "404":
+          description: Ticket no encontrado
+  /api/tickets/checkin:
+    post:
+      summary: Validación y check-in QR en puerta (solo validador y admin — RF-21)
+      tags: [Check-In]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckInRequest" }
+      responses:
+        "200":
+          description: VÁLIDO — Ingreso registrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckInResponse" }
+        "403":
+          description: Requiere rol validador o admin
+        "404":
+          description: RECHAZADO — Código QR inválido
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckInResponse" }
+        "409":
+          description: RECHAZADO — Ya usado, reembolsado, cancelado o de otro evento
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckInResponse" }
+  /api/tickets/events/{event_id}/attendance:
+    get:
+      summary: Panel de asistencia en vivo por evento y ocupación por zona (RF-22)
+      tags: [Check-In]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Estadísticas en vivo de asistencia y últimos check-ins
+        "403":
+          description: Rol no autorizado
+  /api/tickets/internal/orders/{order_id}:
+    get:
+      summary: Consulta interna de orden para registro de pago
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Snapshot de la orden
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderOut" }
+        "404":
+          description: Orden no encontrada
+  /api/tickets/internal/orders/{order_id}/confirm-payment:
+    post:
+      summary: Confirmar pago, consolidar venta y emitir tickets QR únicos (RF-18)
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfirmPaymentInternalRequest" }
+      responses:
+        "200":
+          description: Orden pagada y tickets QR emitidos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderOut" }
+        "409":
+          description: Orden expirada o en estado inválido
+  /api/tickets/internal/orders/{order_id}/refund:
+    post:
+      summary: Reembolsar orden, invalidar tickets QR y liberar cupos en events-service (RF-26)
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefundOrderInternalRequest" }
+      responses:
+        "200":
+          description: Orden reembolsada, tickets invalidados y cupos procesados
+  /api/tickets/internal/attendance-report:
+    get:
+      summary: Datos de asistentes y check-in para exportación de reportes (RF-30)
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: event_id
+          in: query
+          schema: { type: integer }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Lista de asistentes con estado de check-in
