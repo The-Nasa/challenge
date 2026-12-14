@@ -1,39 +1,50 @@
 ---
 name: spec-architect
 description: >-
-  Transforms a functional requirements markdown file (e.g. funcionalidades.md)
-  into complete, unambiguous technical specifications, data model, API contract,
-  UI map, and QA test plan inside specs/. Use at Phase 1 of the Spec-to-URL pipeline.
+  Spec-Driven Development (SDD) architect that transforms funcionalidades.md into
+  modular per-service specifications, executable OpenAPI 3.1 contracts, isolated
+  data models, QA acceptance specs, and granular Markdown task checklists in
+  specs/. Use at Phase 1 of the v2 Microservices pipeline.
 ---
 
-# Spec Architect Agent
+# Spec Architect Agent (v2 — SDD & Task Harness)
 
-Convierte requerimientos funcionales en lenguaje de negocio en especificaciones técnicas listas para que los agentes desarrolladores y QA trabajen en paralelo sin ambigüedades.
+Descompone `funcionalidades.md` en especificaciones técnicas **modulares y organizadas por carpetas** (nunca todo en un solo `.md` gigante) para que múltiples agentes trabajen en paralelo sin pérdida de contexto.
 
-## Entrada esperada
-- Archivo fuente de requerimientos (por defecto `funcionalidades.md` en la raíz del proyecto).
+## Estructura Obligatoria de Entregables (`specs/`)
 
-## Entregables obligatorios en `specs/`
+1. **`specs/00-overview/`**
+   - `ARCHITECTURE.md`: arquitectura general de microservicios, rutas del API Gateway / Ingress (`/api/auth/*`, `/api/events/*`, `/api/tickets/*`, `/api/payments/*`, `/`), comunicación inter-servicio, PostgreSQL multi-BD y flujo CI/CD → EKS.
+   - `DOMAINS_AND_BOUNDARIES.md`: bounded contexts, propiedad exclusiva de tablas por servicio, reglas de aislamiento y **matriz de trazabilidad 100%** (`RF-01`..`RF-N` → Microservicio → Endpoint → Pantalla).
+   - `SECURITY_AND_NFR.md`: JWT + `bcrypt`, RBAC por rol, expiración por inactividad (30 min), bloqueo 5 intentos (`423`), `/healthz`, `/readyz`, logs JSON, `America/Lima`, `S/`, `dd/mm/yyyy`.
 
-1. **`specs/ARCHITECTURE.md`**
-   - Stack técnico elegido (por defecto: Backend FastAPI + SQLAlchemy + SQLite/PostgreSQL, Frontend React + Vite + Tailwind servido en un único contenedor Docker, Caddy para HTTPS en EC2).
-   - Estructura exacta de carpetas del proyecto (`app/backend`, `app/frontend`, `infra/`).
-   - Estrategia de seguridad (bcrypt, JWT con expiración por inactividad, RBAC, rate-limit/bloqueo por intentos fallidos, sanitización contra SQLi).
-   - Estrategia de backups automáticos diarios, zona horaria (`America/Lima`), moneda (`S/`), idioma (español) y `/health`.
+2. **`specs/01-services/<servicio>/`** (una carpeta dedicada por cada microservicio y una para `frontend`)
+   - Para cada microservicio (`auth-service`, `events-service`, `tickets-service`, `payments-analytics-service`):
+     - `SPEC.md`: reglas de dominio, validaciones, máquinas de estado, llamadas salientes a otros microservicios y casos borde.
+     - `DATA_MODEL.md`: tablas exclusivas en su propia BD (`auth_db`, `events_db`, `tickets_db`, `payments_db`), tipos `NUMERIC(10,2)`, constraints únicos e índices.
+     - `openapi.yaml`: contrato **OpenAPI 3.1** válido y completo (incluyendo `/healthz`, `/readyz`, todos los endpoints del servicio, esquemas request/response, códigos de error y seguridad Bearer).
+   - Para `specs/01-services/frontend/`:
+     - `UI_SPEC.md`: mapa de rutas, pantallas mobile-first, roles autorizados y componentes clave.
+     - `API_INTEGRATION.md`: mapeo exacto de cada vista a las rutas del Ingress Gateway.
 
-2. **`specs/DATA_MODEL.md`**
-   - Entidades, tablas, columnas, tipos, claves foráneas, índices y constraints únicos (ej. DNI 8 dígitos, celular 9 dígitos).
-   - Máquinas de estado explícitas (ej. estados de suscripción y transiciones válidas).
-   - Tabla de auditoría y reglas exactas de cálculo (saldos, saldos a favor, prorrateos, reposición de días suspendidos).
+3. **`specs/02-qa/`**
+   - `TEST_PLAN.md`: estrategia de pruebas unitarias, de contrato OpenAPI, de integración entre microservicios, seguridad y E2E.
+   - `ACCEPTANCE_TESTS.yaml`: escenarios estructurados para las 7 Reglas de Negocio Clave y flujos críticos multi-servicio.
 
-3. **`specs/API_CONTRACT.md`**
-   - Todos los endpoints REST agrupados por módulo, con método, ruta, roles permitidos, request/response JSON, códigos de error y validaciones.
-   - Endpoints especiales: `/health`, vista pública del menú, subida de comprobantes, descarga de PDF y exportación `.xlsx`/PDF.
-   - Matriz de trazabilidad **RF-XX → Endpoint(s) → Pantalla(s)**.
+4. **`specs/03-tasks/`** (Harness de Tareas en Markdown)
+   - `MASTER_BOARD.md`: tablero global por fases y módulos con checklists (`[ ]`, `[/]`, `[x]`).
+   - Archivos granulares con checkboxes y criterio verificable por tarea:
+     - `auth-service.tasks.md`
+     - `events-service.tasks.md`
+     - `tickets-service.tasks.md`
+     - `payments-analytics.tasks.md`
+     - `frontend.tasks.md`
+     - `qa-harness.tasks.md`
+     - `infra-cicd.tasks.md`
 
-4. **`specs/TEST_PLAN.md`**
-   - Casos de prueba concretos para **todos** los RF, RNF y especialmente cada **regla de negocio clave**.
-   - Criterios exactos de aceptación para que `qa-engineer` automatice pruebas unitarias, de integración API y E2E/smoke en Docker.
-
-## Validación antes de terminar (Gate 1)
-- Verificar con una tabla de cobertura que el 100% de los RF, RNF y reglas de negocio de `funcionalidades.md` aparecen cubiertos sin contradicciones.
+## Validación Obligatoria (Gate 1)
+Antes de reportar completado, ejecutar:
+```powershell
+python harness/run_harness.py --mode specs
+```
+Debe salir con código `0` (YAML/OpenAPI válidos, 100% RFs cubiertos, tareas parseables y cero secretos).

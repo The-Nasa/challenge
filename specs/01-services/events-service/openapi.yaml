@@ -1,0 +1,563 @@
+openapi: 3.1.0
+info:
+  title: TicketWave — events-service
+  version: 2.0.0
+  description: Microservicio de catálogo público/privado de eventos, zonas y control atómico de aforo.
+servers:
+  - url: /
+    description: Gateway / Ingress unificado
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    InternalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service, version, timezone, server_time]
+      properties:
+        status: { type: string }
+        service: { type: string }
+        version: { type: string }
+        timezone: { type: string }
+        server_time: { type: string }
+    ReadyResponse:
+      type: object
+      required: [status, service, database]
+      properties:
+        status: { type: string }
+        service: { type: string }
+        database: { type: string }
+    ZoneCreate:
+      type: object
+      required: [name, price, total_capacity, max_per_order]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        price: { type: number, minimum: 0 }
+        total_capacity: { type: integer, minimum: 1 }
+        max_per_order: { type: integer, minimum: 1 }
+    ZoneUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        price: { type: number, minimum: 0 }
+        total_capacity: { type: integer, minimum: 1 }
+        max_per_order: { type: integer, minimum: 1 }
+    ZoneOut:
+      type: object
+      required: [id, event_id, name, price, total_capacity, sold_capacity, reserved_capacity, available_capacity, max_per_order]
+      properties:
+        id: { type: integer }
+        event_id: { type: integer }
+        name: { type: string }
+        price: { type: number }
+        total_capacity: { type: integer }
+        sold_capacity: { type: integer }
+        reserved_capacity: { type: integer }
+        available_capacity: { type: integer }
+        max_per_order: { type: integer }
+    EventCreate:
+      type: object
+      required: [title, description, category, start_at, end_at, venue, address, city]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 180 }
+        description: { type: string, minLength: 5 }
+        category: { type: string, enum: [concierto, conferencia, teatro, deporte, feria] }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        venue: { type: string }
+        address: { type: string }
+        city: { type: string }
+        cover_image_url: { type: [string, "null"] }
+        organizer_id: { type: [integer, "null"] }
+        status: { type: string, enum: [borrador, publicado], default: borrador }
+        zones:
+          type: array
+          items: { $ref: "#/components/schemas/ZoneCreate" }
+    EventUpdate:
+      type: object
+      properties:
+        title: { type: string, minLength: 3, maxLength: 180 }
+        description: { type: string }
+        category: { type: string, enum: [concierto, conferencia, teatro, deporte, feria] }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        venue: { type: string }
+        address: { type: string }
+        city: { type: string }
+        cover_image_url: { type: [string, "null"] }
+    EventStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [borrador, publicado, finalizado, cancelado] }
+    EventOut:
+      type: object
+      required: [id, title, description, category, start_at, end_at, venue, address, city, organizer_id, organizer_name, status, share_path, total_capacity, available_capacity, zones]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        category: { type: string, enum: [concierto, conferencia, teatro, deporte, feria] }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        venue: { type: string }
+        address: { type: string }
+        city: { type: string }
+        cover_image_url: { type: [string, "null"] }
+        organizer_id: { type: integer }
+        organizer_name: { type: string }
+        status: { type: string, enum: [borrador, publicado, agotado, finalizado, cancelado] }
+        share_path: { type: string, example: "/eventos/1" }
+        min_price: { type: [number, "null"] }
+        total_capacity: { type: integer }
+        sold_capacity: { type: integer }
+        reserved_capacity: { type: integer }
+        available_capacity: { type: integer }
+        zones:
+          type: array
+          items: { $ref: "#/components/schemas/ZoneOut" }
+        created_at: { type: string, format: date-time }
+    CapacityActionRequest:
+      type: object
+      required: [quantity]
+      properties:
+        quantity: { type: integer, minimum: 1 }
+        order_id: { type: [integer, "null"] }
+        source: { type: [string, "null"], enum: [reservation_expired, reservation_cancelled, refund, null] }
+    CapacityActionResponse:
+      type: object
+      required: [zone_id, event_id, released, available_capacity, event_status]
+      properties:
+        zone_id: { type: integer }
+        event_id: { type: integer }
+        zone_name: { type: [string, "null"] }
+        unit_price: { type: [number, "null"] }
+        released: { type: boolean }
+        available_capacity: { type: integer }
+        event_status: { type: string }
+        reason: { type: [string, "null"] }
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /readyz:
+    get:
+      summary: Readiness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a events_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/events/healthz:
+    get:
+      summary: Liveness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /api/events/readyz:
+    get:
+      summary: Readiness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a events_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/events/public:
+    get:
+      summary: Catálogo público de eventos sin login (RF-14)
+      tags: [Catálogo Público]
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: city
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string, enum: [concierto, conferencia, teatro, deporte, feria] }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Eventos publicados y agotados con disponibilidad en tiempo real
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EventOut" }
+  /api/events/public/{event_id}:
+    get:
+      summary: Detalle público de evento y enlace compartible (RF-14)
+      tags: [Catálogo Público]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detalle público del evento
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventOut" }
+        "404":
+          description: Evento no encontrado o no público
+  /api/events/media/{filename}:
+    get:
+      summary: Obtener imagen de portada de evento
+      tags: [Catálogo Público]
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Archivo de imagen
+        "404":
+          description: Imagen no encontrada
+  /api/events:
+    get:
+      summary: Listar eventos autenticados según rol (admin todos, organizador propios, validador activos)
+      tags: [Gestión de Eventos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Lista de eventos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EventOut" }
+    post:
+      summary: Crear nuevo evento (admin, organizador — RF-09)
+      tags: [Gestión de Eventos]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventCreate" }
+      responses:
+        "201":
+          description: Evento creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventOut" }
+        "403":
+          description: Rol no autorizado
+  /api/events/{event_id}:
+    get:
+      summary: Detalle autenticado de evento
+      tags: [Gestión de Eventos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detalle de evento
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventOut" }
+        "404":
+          description: Evento no encontrado
+    put:
+      summary: Actualizar datos del evento (admin, organizador propietario — RF-09)
+      tags: [Gestión de Eventos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventUpdate" }
+      responses:
+        "200":
+          description: Evento actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventOut" }
+        "403":
+          description: Sin permiso sobre este evento
+    delete:
+      summary: Eliminar evento si no tiene entradas vendidas ni reservadas (RF-13)
+      tags: [Gestión de Eventos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Evento eliminado
+        "403":
+          description: Sin permiso
+        "409":
+          description: No se puede eliminar evento con entradas vendidas o reservadas
+  /api/events/{event_id}/status:
+    patch:
+      summary: Cambiar estado del evento (RF-11)
+      tags: [Gestión de Eventos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventStatusUpdate" }
+      responses:
+        "200":
+          description: Estado actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventOut" }
+        "400":
+          description: Evento sin zonas no puede publicarse
+        "409":
+          description: Transición de estado inválida
+  /api/events/{event_id}/cover:
+    post:
+      summary: Subir imagen de portada (PNG/JPEG/WEBP, RF-09)
+      tags: [Gestión de Eventos]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Portada actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventOut" }
+        "400":
+          description: Archivo inválido (magic bytes o tamaño > 5MB)
+  /api/events/{event_id}/zones:
+    post:
+      summary: Agregar zona/localidad al evento (RF-10)
+      tags: [Zonas]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZoneCreate" }
+      responses:
+        "201":
+          description: Zona creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZoneOut" }
+        "409":
+          description: Nombre de zona duplicado en este evento
+  /api/events/{event_id}/zones/{zone_id}:
+    put:
+      summary: Editar zona y precio sin afectar órdenes ya emitidas (RF-10, RF-12)
+      tags: [Zonas]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: zone_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZoneUpdate" }
+      responses:
+        "200":
+          description: Zona actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZoneOut" }
+        "409":
+          description: Aforo inferior a entradas ya vendidas/reservadas
+    delete:
+      summary: Eliminar zona si no tiene entradas vendidas/reservadas (RF-10)
+      tags: [Zonas]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: zone_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Zona eliminada
+        "409":
+          description: Zona con entradas vendidas o reservadas
+  /api/events/internal/events/{event_id}:
+    get:
+      summary: Snapshot interno de evento y zonas
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Datos internos del evento
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventOut" }
+        "404":
+          description: Evento no encontrado
+  /api/events/internal/zones/{zone_id}:
+    get:
+      summary: Snapshot interno de zona y evento padre
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: zone_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Datos internos de zona y evento
+        "404":
+          description: Zona no encontrada
+  /api/events/internal/zones/{zone_id}/reserve:
+    post:
+      summary: Reserva atómica de aforo y sincronización automática de agotado
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: zone_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CapacityActionRequest" }
+      responses:
+        "200":
+          description: Cupos reservados atómicamente
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CapacityActionResponse" }
+        "400":
+          description: Excede límite por compra
+        "409":
+          description: Aforo insuficiente o evento no disponible
+  /api/events/internal/zones/{zone_id}/confirm-sale:
+    post:
+      summary: Confirmar venta moviendo cupos de reservados a vendidos
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: zone_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CapacityActionRequest" }
+      responses:
+        "200":
+          description: Venta confirmada en aforo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CapacityActionResponse" }
+  /api/events/internal/zones/{zone_id}/release:
+    post:
+      summary: Liberar cupos por expiración, cancelación o reembolso (si evento no finalizado)
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: zone_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CapacityActionRequest" }
+      responses:
+        "200":
+          description: Resultado de liberación de aforo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CapacityActionResponse" }
+  /api/events/internal/summary:
+    get:
+      summary: Resumen agregado de eventos y ocupación para dashboard KPIs
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      responses:
+        "200":
+          description: Métricas agregadas de eventos

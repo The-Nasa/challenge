@@ -1,0 +1,489 @@
+openapi: 3.1.0
+info:
+  title: TicketWave — auth-service
+  version: 2.0.0
+  description: Microservicio de identidad, autenticación JWT + sesiones con inactividad, RBAC, gestión de usuarios y auditoría transversal.
+servers:
+  - url: /
+    description: Gateway / Ingress unificado
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    InternalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service, version, timezone, server_time]
+      properties:
+        status: { type: string, example: ok }
+        service: { type: string, example: auth-service }
+        version: { type: string, example: 2.0.0 }
+        timezone: { type: string, example: America/Lima }
+        server_time: { type: string, example: "14/12/2026 15:00:00" }
+    ReadyResponse:
+      type: object
+      required: [status, service, database]
+      properties:
+        status: { type: string, example: ready }
+        service: { type: string, example: auth-service }
+        database: { type: string, example: connected }
+    UserOut:
+      type: object
+      required: [id, full_name, dni, phone, email, role, is_active, failed_login_attempts, created_at]
+      properties:
+        id: { type: integer }
+        full_name: { type: string }
+        dni: { type: string, pattern: "^\\d{8}$" }
+        phone: { type: string, pattern: "^\\d{9}$" }
+        email: { type: string, format: email }
+        role: { type: string, enum: [admin, organizador, validador, comprador] }
+        is_active: { type: boolean }
+        failed_login_attempts: { type: integer }
+        locked_until: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      required: [full_name, dni, phone, email, password]
+      properties:
+        full_name: { type: string, minLength: 3, maxLength: 150 }
+        dni: { type: string, pattern: "^\\d{8}$" }
+        phone: { type: string, pattern: "^\\d{9}$" }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8 }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    AuthTokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in_minutes, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, example: bearer }
+        expires_in_minutes: { type: integer, example: 30 }
+        user: { $ref: "#/components/schemas/UserOut" }
+    ForgotPasswordRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    ResetPasswordRequest:
+      type: object
+      required: [token, new_password]
+      properties:
+        token: { type: string }
+        new_password: { type: string, minLength: 8 }
+    AdminCreateUserRequest:
+      type: object
+      required: [full_name, dni, phone, email, password, role]
+      properties:
+        full_name: { type: string, minLength: 3, maxLength: 150 }
+        dni: { type: string, pattern: "^\\d{8}$" }
+        phone: { type: string, pattern: "^\\d{9}$" }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8 }
+        role: { type: string, enum: [admin, organizador, validador, comprador] }
+        is_active: { type: boolean, default: true }
+    AdminUpdateUserRequest:
+      type: object
+      properties:
+        full_name: { type: string, minLength: 3, maxLength: 150 }
+        dni: { type: string, pattern: "^\\d{8}$" }
+        phone: { type: string, pattern: "^\\d{9}$" }
+        email: { type: string, format: email }
+        role: { type: string, enum: [admin, organizador, validador, comprador] }
+        is_active: { type: boolean }
+        password: { type: string, minLength: 8 }
+    AuditLogCreateInternal:
+      type: object
+      required: [service_name, action, entity_type]
+      properties:
+        actor_user_id: { type: [integer, "null"] }
+        actor_email: { type: [string, "null"] }
+        actor_role: { type: [string, "null"] }
+        service_name: { type: string }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: [string, "null"] }
+        details: { type: [string, "null"] }
+        ip_address: { type: [string, "null"] }
+    AuditLogOut:
+      type: object
+      required: [id, service_name, action, entity_type, created_at]
+      properties:
+        id: { type: integer }
+        actor_user_id: { type: [integer, "null"] }
+        actor_email: { type: [string, "null"] }
+        actor_role: { type: [string, "null"] }
+        service_name: { type: string }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: [string, "null"] }
+        details: { type: [string, "null"] }
+        ip_address: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+    SessionValidateRequest:
+      type: object
+      required: [jti]
+      properties:
+        jti: { type: string }
+    SessionValidateResponse:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        user_id: { type: [integer, "null"] }
+        role: { type: [string, "null"] }
+        full_name: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+        reason: { type: [string, "null"] }
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /readyz:
+    get:
+      summary: Readiness probe raíz (Kubernetes)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a auth_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/auth/healthz:
+    get:
+      summary: Liveness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio activo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /api/auth/readyz:
+    get:
+      summary: Readiness probe prefijado (Ingress/Gateway)
+      tags: [Observabilidad]
+      responses:
+        "200":
+          description: Servicio listo y conectado a auth_db
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadyResponse" }
+        "503":
+          description: Base de datos desconectada
+  /api/auth/register:
+    post:
+      summary: Registro público de comprador (RF-01, RF-07)
+      tags: [Autenticación]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Comprador registrado con sesión activa
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthTokenResponse" }
+        "409":
+          description: Correo, DNI o celular ya registrado
+        "422":
+          description: Error de validación de formato
+  /api/auth/login:
+    post:
+      summary: Inicio de sesión con bloqueo tras 5 intentos fallidos (RF-01, RF-06)
+      tags: [Autenticación]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Sesión iniciada correctamente
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthTokenResponse" }
+        "401":
+          description: Credenciales inválidas
+        "403":
+          description: Cuenta desactivada
+        "423":
+          description: Cuenta bloqueada temporalmente por 15 minutos
+  /api/auth/logout:
+    post:
+      summary: Cierre de sesión con revocación real del JWT (RF-02)
+      tags: [Autenticación]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Sesión revocada
+        "401":
+          description: Token inválido o sesión expirada
+  /api/auth/me:
+    get:
+      summary: Obtener perfil del usuario autenticado (RF-01, RF-04)
+      tags: [Autenticación]
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Perfil del usuario actual
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserOut" }
+        "401":
+          description: No autenticado o sesión expirada
+  /api/auth/forgot-password:
+    post:
+      summary: Solicitar token temporal de recuperación de contraseña (RF-03)
+      tags: [Autenticación]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ForgotPasswordRequest" }
+      responses:
+        "200":
+          description: Solicitud procesada
+  /api/auth/reset-password:
+    post:
+      summary: Restablecer contraseña con token de un solo uso (RF-03)
+      tags: [Autenticación]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetPasswordRequest" }
+      responses:
+        "200":
+          description: Contraseña actualizada y sesiones revocadas
+        "400":
+          description: Token inválido, expirado o ya utilizado
+  /api/auth/users:
+    get:
+      summary: Listar usuarios (solo admin, RF-05)
+      tags: [Usuarios]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, enum: [admin, organizador, validador, comprador] }
+        - name: is_active
+          in: query
+          schema: { type: boolean }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Lista de usuarios
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/UserOut" }
+        "403":
+          description: Requiere rol admin
+    post:
+      summary: Crear usuario con rol asignado (solo admin, RF-05, RF-07)
+      tags: [Usuarios]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminCreateUserRequest" }
+      responses:
+        "201":
+          description: Usuario creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserOut" }
+        "403":
+          description: Requiere rol admin
+        "409":
+          description: Correo, DNI o celular duplicado
+  /api/auth/users/{user_id}:
+    get:
+      summary: Obtener usuario por ID (solo admin, RF-05)
+      tags: [Usuarios]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Usuario encontrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserOut" }
+        "403":
+          description: Requiere rol admin
+        "404":
+          description: Usuario no encontrado
+    patch:
+      summary: Editar usuario o activar/desactivar cuenta (solo admin, RF-05)
+      tags: [Usuarios]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminUpdateUserRequest" }
+      responses:
+        "200":
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserOut" }
+        "400":
+          description: Operación no permitida
+        "403":
+          description: Requiere rol admin
+        "404":
+          description: Usuario no encontrado
+        "409":
+          description: Datos duplicados
+  /api/auth/users/{user_id}/unlock:
+    post:
+      summary: Desbloquear cuenta bloqueada por intentos fallidos (solo admin, RF-05, RF-06)
+      tags: [Usuarios]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Cuenta desbloqueada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserOut" }
+        "403":
+          description: Requiere rol admin
+        "404":
+          description: Usuario no encontrado
+  /api/auth/audit-logs:
+    get:
+      summary: Consultar registros de auditoría transversal (solo admin, RF-08)
+      tags: [Auditoría]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: service_name
+          in: query
+          schema: { type: string }
+        - name: action
+          in: query
+          schema: { type: string }
+        - name: entity_type
+          in: query
+          schema: { type: string }
+        - name: actor_user_id
+          in: query
+          schema: { type: integer }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0 }
+      responses:
+        "200":
+          description: Lista de registros de auditoría
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AuditLogOut" }
+        "403":
+          description: Requiere rol admin
+  /api/auth/internal/sessions/validate:
+    post:
+      summary: Validación interna de sesión activa e inactividad (30 min)
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionValidateRequest" }
+      responses:
+        "200":
+          description: Resultado de validación de sesión
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionValidateResponse" }
+        "403":
+          description: Token interno inválido
+  /api/auth/internal/audit-logs:
+    post:
+      summary: Ingesta interna de eventos de auditoría desde otros microservicios
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AuditLogCreateInternal" }
+      responses:
+        "201":
+          description: Auditoría registrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLogOut" }
+        "403":
+          description: Token interno inválido
+  /api/auth/internal/users/{user_id}:
+    get:
+      summary: Consulta interna de datos básicos de usuario
+      tags: [Interno]
+      security: [{ InternalToken: [] }]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Datos del usuario
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserOut" }
+        "403":
+          description: Token interno inválido
+        "404":
+          description: Usuario no encontrado

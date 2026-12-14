@@ -1,0 +1,1 @@
+"""TicketWave auth-service package."""

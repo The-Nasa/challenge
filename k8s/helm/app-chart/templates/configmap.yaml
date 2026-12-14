@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ticketwave-config
+  labels:
+    {{- include "ticketwave.labels" . | nindent 4 }}
+data:
+  TZ: {{ .Values.timezone | quote }}
+  SESSION_INACTIVITY_MINUTES: {{ .Values.config.sessionInactivityMinutes | quote }}
+  RESERVATION_TTL_MINUTES: {{ .Values.config.reservationTtlMinutes | quote }}
+  SESSION_VALIDATION_MODE: {{ .Values.config.sessionValidationMode | quote }}
+  ADMIN_EMAIL: {{ .Values.config.adminEmail | quote }}
+  ADMIN_FULL_NAME: {{ .Values.config.adminFullName | quote }}
+  ADMIN_DNI: {{ .Values.config.adminDni | quote }}
+  ADMIN_PHONE: {{ .Values.config.adminPhone | quote }}
+  AUTH_SERVICE_URL: "http://auth-service:8000"
+  EVENTS_SERVICE_URL: "http://events-service:8000"
+  TICKETS_SERVICE_URL: "http://tickets-service:8000"
+  PAYMENTS_SERVICE_URL: "http://payments-analytics-service:8000"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init-sql
+  labels:
+    {{- include "ticketwave.labels" . | nindent 4 }}
+data:
+  init-multi-db.sql: |
+    CREATE DATABASE auth_db;
+    CREATE DATABASE events_db;
+    CREATE DATABASE tickets_db;
+    CREATE DATABASE payments_db;
