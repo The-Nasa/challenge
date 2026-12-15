@@ -15,6 +15,9 @@ resource "aws_iam_openid_connect_provider" "github" {
 
 locals {
   github_oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
+  github_repo_parts        = split("/", var.github_repo)
+  github_repo_owner        = local.github_repo_parts[0]
+  github_repo_name         = local.github_repo_parts[1]
 }
 
 data "aws_iam_policy_document" "github_actions_assume" {
@@ -36,7 +39,11 @@ data "aws_iam_policy_document" "github_actions_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:*"]
+      # Supports both classic 'repo:owner/name:*' and GitHub immutable-ID 'repo:owner@id/name@id:*' OIDC sub claims
+      values = [
+        "repo:${var.github_repo}:*",
+        "repo:${local.github_repo_owner}@*/${local.github_repo_name}@*:*",
+      ]
     }
   }
 }
