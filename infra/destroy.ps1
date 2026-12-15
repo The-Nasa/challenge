@@ -44,6 +44,22 @@ function Resolve-CliTool {
     throw "Required CLI tool '$Name' was not found on PATH or in WinGet packages."
 }
 
+function Get-JsonArrayCount {
+    param([object]$Lines)
+    $text = ($Lines | Out-String).Trim()
+    if ([string]::IsNullOrWhiteSpace($text) -or $text -eq "null" -or $text -eq "[]") {
+        return 0
+    }
+    $parsed = ConvertFrom-Json -InputObject $text
+    if ($null -eq $parsed) {
+        return 0
+    }
+    if ($parsed -is [System.Array]) {
+        return $parsed.Length
+    }
+    return 1
+}
+
 $AwsExe = Resolve-CliTool "aws"
 $TerraformExe = Resolve-CliTool "terraform"
 $HelmExe = Resolve-CliTool "helm"
@@ -84,7 +100,7 @@ Write-Step "3/5 Removing NGINX Ingress Controller & Waiting for AWS NLB Cleanup"
 if (Test-Path (Join-Path $TfDir "terraform.tfstate")) {
     & $TerraformExe "-chdir=$TfDir" init -input=false | Out-Null
     & $TerraformExe "-chdir=$TfDir" destroy `
-        -target=helm_release.ingress_nginx `
+        "-target=helm_release.ingress_nginx" `
         -auto-approve `
         "-var=aws_profile=$AwsProfile" `
         "-var=aws_region=$AwsRegion" `
@@ -93,11 +109,8 @@ if (Test-Path (Join-Path $TfDir "terraform.tfstate")) {
     # Wait briefly for AWS NLB ENIs to finish detaching before VPC/subnet destroy
     for ($i = 1; $i -le 18; $i++) {
         $lbsJson = & $AwsExe elbv2 describe-load-balancers --region $AwsRegion --profile $AwsProfile --query "LoadBalancers[?starts_with(LoadBalancerName, 'k8s-ingressn') || contains(LoadBalancerName, 'ingress')].LoadBalancerArn" --output json 2>$null
-        $lbs = @()
-        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($lbsJson)) {
-            $lbs = @($lbsJson | ConvertFrom-Json)
-        }
-        if (@($lbs).Count -eq 0) {
+        $lbCount = if ($LASTEXITCODE -eq 0) { Get-JsonArrayCount $lbsJson } else { 0 }
+        if ($lbCount -eq 0) {
             Write-Host "  AWS NLB cleanup confirmed."
             break
         }
@@ -124,21 +137,24 @@ if ($LASTEXITCODE -ne 0) {
 
 # 5. Post-Destroy Zero-Resource Cost Verification
 Write-Step "5/5 Verifying 0 Remaining TicketWave AWS Resources (`$0 Ongoing Cost)"
-$clusters = @(& $AwsExe eks list-clusters --region $AwsRegion --profile $AwsProfile --query "clusters[?@=='$ClusterName']" --output json | ConvertFrom-Json)
-$repos = (& $AwsExe ecr describe-repositories --region $AwsRegion --profile $AwsProfile --query "repositories[?starts_with(repositoryName, 'ticketwave/')].repositoryName" --output json 2>$null)
-$repoList = @()
-if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($repos)) {
-    $repoList = @($repos | ConvertFrom-Json)
-}
-$nlbs = @(& $AwsExe elbv2 describe-load-balancers --region $AwsRegion --profile $AwsProfile --query "LoadBalancers[].LoadBalancerName" --output json | ConvertFrom-Json)
-$ebsVols = @(& $AwsExe ec2 describe-volumes --region $AwsRegion --profile $AwsProfile --filters "Name=tag:kubernetes.io/cluster/$ClusterName,Values=owned" --query "Volumes[].VolumeId" --output json | ConvertFrom-Json)
+$clustersJson = & $AwsExe eks list-clusters --region $AwsRegion --profile $AwsProfile --query "clusters[?@=='$ClusterName']" --output json
+$clusterCount = Get-JsonArrayCount $clustersJson
 
-Write-Host "  EKS clusters matching '$ClusterName': $($clusters.Count)"
-Write-Host "  ECR repos matching 'ticketwave/*':    $($repoList.Count)"
-Write-Host "  ELBv2 LoadBalancers in ${AwsRegion}:  $($nlbs.Count)"
-Write-Host "  Orphaned EBS volumes for cluster:     $($ebsVols.Count)"
+$reposJson = & $AwsExe ecr describe-repositories --region $AwsRegion --profile $AwsProfile --query "repositories[?starts_with(repositoryName, 'ticketwave/')].repositoryName" --output json 2>$null
+$repoCount = if ($LASTEXITCODE -eq 0) { Get-JsonArrayCount $reposJson } else { 0 }
 
-if ($clusters.Count -gt 0 -or $repoList.Count -gt 0 -or $ebsVols.Count -gt 0) {
+$nlbsJson = & $AwsExe elbv2 describe-load-balancers --region $AwsRegion --profile $AwsProfile --query "LoadBalancers[].LoadBalancerName" --output json
+$nlbCount = Get-JsonArrayCount $nlbsJson
+
+$ebsVolsJson = & $AwsExe ec2 describe-volumes --region $AwsRegion --profile $AwsProfile --filters "Name=tag:kubernetes.io/cluster/$ClusterName,Values=owned" --query "Volumes[].VolumeId" --output json
+$ebsVolCount = Get-JsonArrayCount $ebsVolsJson
+
+Write-Host "  EKS clusters matching '$ClusterName': $clusterCount"
+Write-Host "  ECR repos matching 'ticketwave/*':    $repoCount"
+Write-Host "  ELBv2 LoadBalancers in ${AwsRegion}:  $nlbCount"
+Write-Host "  Orphaned EBS volumes for cluster:     $ebsVolCount"
+
+if ($clusterCount -gt 0 -or $repoCount -gt 0 -or $ebsVolCount -gt 0) {
     Write-Warning "Some resources still exist! Review the counts above."
     exit 1
 }
