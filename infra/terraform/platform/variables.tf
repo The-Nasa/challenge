@@ -47,9 +47,9 @@ variable "public_subnet_cidrs" {
 }
 
 variable "node_instance_types" {
-  description = "EC2 instance types for the EKS Managed Node Group."
+  description = "EC2 instance types for the EKS Managed Node Group (Free-Tier eligible c7i-flex.large: 2 vCPU, 4 GiB RAM, 29 pods/node)."
   type        = list(string)
-  default     = ["t3.medium"]
+  default     = ["c7i-flex.large"]
 }
 
 variable "node_desired_size" {
