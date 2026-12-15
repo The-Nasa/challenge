@@ -95,9 +95,9 @@ if (Test-Path (Join-Path $TfDir "terraform.tfstate")) {
         $lbsJson = & $AwsExe elbv2 describe-load-balancers --region $AwsRegion --profile $AwsProfile --query "LoadBalancers[?starts_with(LoadBalancerName, 'k8s-ingressn') || contains(LoadBalancerName, 'ingress')].LoadBalancerArn" --output json 2>$null
         $lbs = @()
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($lbsJson)) {
-            $lbs = $lbsJson | ConvertFrom-Json
+            $lbs = @($lbsJson | ConvertFrom-Json)
         }
-        if ($lbs.Count -eq 0) {
+        if (@($lbs).Count -eq 0) {
             Write-Host "  AWS NLB cleanup confirmed."
             break
         }
@@ -123,15 +123,15 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 5. Post-Destroy Zero-Resource Cost Verification
-Write-Step "5/5 Verifying 0 Remaining TicketWave AWS Resources ($0 Ongoing Cost)"
-$clusters = (& $AwsExe eks list-clusters --region $AwsRegion --profile $AwsProfile --query "clusters[?@=='$ClusterName']" --output json | ConvertFrom-Json)
+Write-Step "5/5 Verifying 0 Remaining TicketWave AWS Resources (`$0 Ongoing Cost)"
+$clusters = @(& $AwsExe eks list-clusters --region $AwsRegion --profile $AwsProfile --query "clusters[?@=='$ClusterName']" --output json | ConvertFrom-Json)
 $repos = (& $AwsExe ecr describe-repositories --region $AwsRegion --profile $AwsProfile --query "repositories[?starts_with(repositoryName, 'ticketwave/')].repositoryName" --output json 2>$null)
 $repoList = @()
 if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($repos)) {
-    $repoList = $repos | ConvertFrom-Json
+    $repoList = @($repos | ConvertFrom-Json)
 }
-$nlbs = (& $AwsExe elbv2 describe-load-balancers --region $AwsRegion --profile $AwsProfile --query "LoadBalancers[].LoadBalancerName" --output json | ConvertFrom-Json)
-$ebsVols = (& $AwsExe ec2 describe-volumes --region $AwsRegion --profile $AwsProfile --filters "Name=tag:kubernetes.io/cluster/$ClusterName,Values=owned" --query "Volumes[].VolumeId" --output json | ConvertFrom-Json)
+$nlbs = @(& $AwsExe elbv2 describe-load-balancers --region $AwsRegion --profile $AwsProfile --query "LoadBalancers[].LoadBalancerName" --output json | ConvertFrom-Json)
+$ebsVols = @(& $AwsExe ec2 describe-volumes --region $AwsRegion --profile $AwsProfile --filters "Name=tag:kubernetes.io/cluster/$ClusterName,Values=owned" --query "Volumes[].VolumeId" --output json | ConvertFrom-Json)
 
 Write-Host "  EKS clusters matching '$ClusterName': $($clusters.Count)"
 Write-Host "  ECR repos matching 'ticketwave/*':    $($repoList.Count)"
