@@ -117,11 +117,12 @@ export default function Layout({ children }) {
 
   return (
     <div className="min-h-screen flex bg-canvas text-slate-900">
-      {/* Desktop / Laptop Left Sidebar (Stage Obsidian) */}
-      <aside
-        aria-label="Menú lateral principal"
-        className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-obsidian-900 text-white border-r border-white/10 sticky top-0 h-screen"
-      >
+      {/* Desktop / Laptop Left Sidebar (only when authenticated) */}
+      {isAuthenticated && (
+        <aside
+          aria-label="Menú lateral principal"
+          className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-obsidian-900 text-white border-r border-white/10 sticky top-0 h-screen"
+        >
         {/* Sidebar Brand */}
         <div className="h-16 px-5 flex items-center border-b border-white/10 shrink-0">
           <Link to="/" className="flex items-center gap-2.5 min-w-0 group focus:outline-none">
@@ -190,51 +191,43 @@ export default function Layout({ children }) {
           )}
         </nav>
 
-        {/* Sidebar Footer: User / Auth */}
+        {/* Sidebar Footer: User / Logout */}
         <div className="p-3 border-t border-white/10 shrink-0">
-          {isAuthenticated ? (
-            <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-white/5">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-white truncate">{user.full_name}</p>
-                <p className="text-[10px] text-coral-400 uppercase font-mono">{user.role}</p>
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                title="Cerrar sesión"
-                className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-red-600 transition-colors shrink-0"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-white/5">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">{user.full_name}</p>
+              <p className="text-[10px] text-coral-400 uppercase font-mono">{user.role}</p>
             </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              <Link
-                to="/login"
-                className="px-3 py-2 rounded-xl text-xs font-semibold text-center text-slate-200 hover:text-white bg-white/10 transition-colors"
-              >
-                Ingresar
-              </Link>
-              <Link
-                to="/registro"
-                className="px-3 py-2 rounded-xl text-xs font-semibold text-center bg-coral-600 hover:bg-coral-500 text-white transition-colors"
-              >
-                Crear cuenta
-              </Link>
-            </div>
-          )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Cerrar sesión"
+              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-red-600 transition-colors shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </aside>
+      )}
 
       {/* Main Column (Top Header + Content + Footer) */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Header (Mobile Brand + Desktop Quick User Bar) */}
-        <header className="sticky top-0 z-40 bg-obsidian-900 lg:bg-white/95 lg:backdrop-blur text-white lg:text-slate-900 border-b border-white/10 lg:border-stone-200 shadow-sm">
+        {/* Top Header */}
+        <header
+          className={`sticky top-0 z-40 border-b shadow-sm ${
+            isAuthenticated
+              ? 'bg-obsidian-900 lg:bg-white/95 lg:backdrop-blur text-white lg:text-slate-900 border-white/10 lg:border-stone-200'
+              : 'bg-obsidian-900 text-white border-white/10'
+          }`}
+        >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-            {/* Brand (visible on mobile/tablet, hidden on lg where sidebar shows it) */}
+            {/* Brand (always visible when logged out; mobile/tablet only when logged in) */}
             <Link
               to="/"
-              className="flex lg:hidden items-center gap-2.5 min-w-0 group focus:outline-none"
+              className={`flex items-center gap-2.5 min-w-0 group focus:outline-none ${
+                isAuthenticated ? 'lg:hidden' : ''
+              }`}
             >
               {settings.logo_url ? (
                 <img
@@ -251,13 +244,35 @@ export default function Layout({ children }) {
                 <span className="font-display font-bold text-lg tracking-tight block truncate">
                   {settings.business_name || 'TicketWave'}
                 </span>
+                {!isAuthenticated && (
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-coral-400 hidden sm:block leading-none">
+                    Eventos • QR Live
+                  </span>
+                )}
               </div>
             </Link>
 
-            <div className="hidden lg:flex items-center gap-2 text-xs font-mono text-slate-500">
-              <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />
-              <span>America/Lima • PEN (S/)</span>
-            </div>
+            {isAuthenticated ? (
+              <div className="hidden lg:flex items-center gap-2 text-xs font-mono text-slate-500">
+                <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />
+                <span>America/Lima • PEN (S/)</span>
+              </div>
+            ) : (
+              <nav className="hidden lg:flex items-center gap-1">
+                <NavLink
+                  to="/"
+                  end
+                  className={({ isActive }) =>
+                    `flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium transition-colors ${
+                      isActive ? 'bg-coral-600 text-white shadow-sm' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                    }`
+                  }
+                >
+                  <Compass className="w-4 h-4 shrink-0" />
+                  Eventos
+                </NavLink>
+              </nav>
+            )}
 
             {/* Right Auth / Drawer Trigger */}
             <div className="flex items-center gap-2 shrink-0">
